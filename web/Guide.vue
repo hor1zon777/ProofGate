@@ -37,7 +37,7 @@ Content-Type: application/json
     code:
       '<div id="pow"></div>\n<script src="' +
       props.origin +
-      (app.sdk?.path || '/sdk/1.4.0/powcaptcha.js') +
+      (app.sdk?.path || '/sdk/1.4.1/powcaptcha.js') +
       '"' +
       (app.sdk?.integrity ? ' integrity="' + app.sdk.integrity + '" crossorigin="anonymous"' : '') +
       '><' +
@@ -80,9 +80,9 @@ async function copy(i: number) {
 <template>
   <div class="guide stack">
     <div class="spread wrap">
-      <h2>网页 SDK {{ app.sdk?.version || '1.4.0' }}</h2>
+      <h2>网页 SDK {{ app.sdk?.version || '1.4.1' }}</h2>
       <a
-        :href="origin + (app.sdk?.path || '/sdk/1.4.0/powcaptcha.js')"
+        :href="origin + (app.sdk?.path || '/sdk/1.4.1/powcaptcha.js')"
         class="link"
         download="powcaptcha.js"
       >

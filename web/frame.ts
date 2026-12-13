@@ -26,6 +26,10 @@ if (site) {
     .then(async (res) => {
       if (!res.ok) return
       const view = await res.json()
+      if (params.get('size') === 'site' && parent !== window && target) {
+        document.documentElement.classList.toggle('compact', view.size === 'compact')
+        send('size', { size: view.size })
+      }
       if (view.brand) root.querySelector('strong')!.textContent = view.brand
       if (view.logo?.startsWith('data:image/png;base64,')) root.querySelector('img')!.src = view.logo
       if (/^#[0-9a-f]{6}$/i.test(view.color)) root.style.setProperty('--primary', view.color)

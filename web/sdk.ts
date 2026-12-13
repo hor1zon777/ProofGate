@@ -36,7 +36,7 @@ function render(target: HTMLElement | string, options: Options): Widget {
   src.searchParams.set('theme', options.theme || 'auto')
   src.searchParams.set('lang', en ? 'en' : 'zh-CN')
   src.searchParams.set('mode', mode)
-  src.searchParams.set('size', options.size || 'normal')
+  src.searchParams.set('size', options.size || 'site')
   frame.src = src.href
   frame.title = en ? 'PowCaptcha verification' : 'PowCaptcha 安全验证'
   frame.referrerPolicy = 'no-referrer'
@@ -175,7 +175,11 @@ function render(target: HTMLElement | string, options: Options): Widget {
     )
       return
     const { kind, update, token } = event.data
-    if (kind === 'ready') {
+    if (kind === 'size' && !options.size) {
+      const compact = event.data.size === 'compact'
+      frame.width = compact ? '258' : '330'
+      frame.height = compact ? '60' : '82'
+    } else if (kind === 'ready') {
       clearTimeout(boot)
       ready = true
       field.value = ''
@@ -264,4 +268,4 @@ function render(target: HTMLElement | string, options: Options): Widget {
   mounted.set(root, widget)
   return widget
 }
-window.PowCaptcha = { render, version: '1.4.0' }
+window.PowCaptcha = { render, version: '1.4.1' }

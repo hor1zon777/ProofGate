@@ -43,7 +43,7 @@ export function example({ origin, service, site, secret }) {
     <form><div id="pow"></div><button disabled>提交表单</button></form><output></output></main>
     <script src="` +
             service +
-            `/sdk/1.4.0/powcaptcha.js"></script>
+            `/sdk/1.4.1/powcaptcha.js"></script>
     <script>
      const button=document.querySelector('button'),output=document.querySelector('output')
      const widget=PowCaptcha.render('#pow',{site:'` +

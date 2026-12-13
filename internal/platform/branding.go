@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 )
 
-const sdkVersion = "1.4.0"
+const sdkVersion = "1.4.1"
 const sdkRoute = "/sdk/" + sdkVersion + "/powcaptcha.js"
 
 func (a *App) sdkDescriptor() object {
@@ -31,6 +31,7 @@ func (a *App) sdkDescriptor() object {
 }
 
 type appearance struct {
+	Size  string `json:"size"`
 	Brand string `json:"brand"`
 	Color string `json:"color"`
 	Logo  string `json:"logo"`
@@ -39,6 +40,12 @@ type appearance struct {
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (v *appearance) check() error {
+	if v.Size == "" {
+		v.Size = "normal"
+	}
+	if v.Size != "normal" && v.Size != "compact" {
+		return invalid("组件尺寸仅支持标准型或紧凑型")
+	}
 	v.Brand = strings.TrimSpace(v.Brand)
 	if !hexColor.MatchString(v.Color) || utf8.RuneCountInString(v.Brand) > 18 || strings.ContainsAny(v.Brand, "\r\n\t") {
 		return invalid("品牌名最多 18 个字符，主题色使用六位十六进制色值")
@@ -72,12 +79,16 @@ func (v *appearance) check() error {
 func (a *App) branding(id string) (appearance, error) {
 	raw, e := a.db.meta("brand/" + id)
 	if errors.Is(e, sql.ErrNoRows) {
-		return appearance{Color: "#345bf1"}, nil
+		return appearance{Color: "#345bf1", Size: "normal"}, nil
 	}
 	if e != nil {
 		return appearance{}, e
 	}
-	return jsonValue[appearance](raw)
+	v, err := jsonValue[appearance](raw)
+	if v.Size == "" {
+		v.Size = "normal"
+	}
+	return v, err
 }
 func (a *App) publicBrand(w http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")
@@ -109,7 +120,7 @@ func (a *App) editBrand(w http.ResponseWriter, r *http.Request, p principal) (an
 		if _, e := t.Exec("INSERT INTO meta VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", "brand/"+id, asJSON(v)); e != nil {
 			return e
 		}
-		return audit(t, p.Name, id, "site.brand", object{"brand": v.Brand, "color": v.Color, "hasLogo": v.Logo != ""})
+		return audit(t, p.Name, id, "site.brand", object{"brand": v.Brand, "color": v.Color, "hasLogo": v.Logo != "", "size": v.Size})
 	})
 	return v, e
 }

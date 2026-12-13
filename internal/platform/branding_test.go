@@ -16,12 +16,20 @@ func TestAppearanceAndPinnedSDK(t *testing.T) {
 	owner := owner(t, a)
 	var img bytes.Buffer
 	must(t, png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 32, 32))))
-	input := appearance{"站点展示", "#3300ee", "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.Bytes())}
+	if v, e := a.branding(demoID); e != nil || v.Size != "normal" {
+		t.Fatal("default size")
+	}
+	input := appearance{Size: "compact", Brand: "站点展示", Color: "#3300ee", Logo: "data:image/png;base64," + base64.StdEncoding.EncodeToString(img.Bytes())}
 	parse[appearance](t, request(a, "POST", "/api/sites/"+demoID+"/appearance", input, "", owner))
 	got := parse[appearance](t, request(a, "GET", "/v1/appearance/"+demoID, nil, "", nil))
-	if got.Brand != input.Brand || got.Color != input.Color || !strings.HasPrefix(got.Logo, "data:image/png;base64,") {
+	if got.Size != "compact" || got.Brand != input.Brand || got.Color != input.Color || !strings.HasPrefix(got.Logo, "data:image/png;base64,") {
 		t.Fatal("wrong logo")
 	}
+	input.Size = "other"
+	if input.check() == nil {
+		t.Fatal("invalid size accepted")
+	}
+	input.Size = "normal"
 	input.Logo = "https://example.com/file.png"
 	if input.check() == nil {
 		t.Fatal("remote logo accepted")

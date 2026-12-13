@@ -4,7 +4,7 @@ import { api, notify, errorText, type Site } from './app'
 import Modal from './Modal.vue'
 const props = defineProps<{ site: Site }>()
 const emit = defineEmits<{ close: [] }>()
-const value = ref({ brand: '', color: '#345bf1', logo: '' })
+const value = ref({ brand: '', color: '#345bf1', logo: '', size: 'normal' })
 const dark = ref(false),
   error = ref(''),
   busy = ref(true),
@@ -64,7 +64,11 @@ async function submit() {
         </div>
       </div>
       <div class="sample" :class="{ dark }">
-        <div class="preview" :style="{ borderColor: value.color }">
+        <div
+          class="preview"
+          :class="{ compact: value.size === 'compact' }"
+          :style="{ borderColor: value.color }"
+        >
           <span class="square" :style="{ borderColor: value.color }" />
           <div>
             <b>点击验证</b>
@@ -75,6 +79,23 @@ async function submit() {
             <span>{{ value.brand || 'PowCaptcha' }}</span>
           </div>
         </div>
+      </div>
+      <div class="field">
+        组件尺寸
+        <div class="segment sizes" role="group" aria-label="组件尺寸">
+          <button
+            type="button"
+            v-for="s in ['normal', 'compact']"
+            :key="s"
+            :aria-pressed="value.size === s"
+            :class="{ on: value.size === s }"
+            @click="value.size = s"
+          >
+            {{ s === 'compact' ? '紧凑型' : '标准型' }}
+            <small>{{ s === 'compact' ? '258 × 60' : '330 × 82' }}</small>
+          </button>
+        </div>
+        <small>紧凑型保留图标，隐藏品牌名称和辅助文字。网页指定的尺寸优先。</small>
       </div>
       <label class="field">
         品牌名称
@@ -110,6 +131,8 @@ async function submit() {
 </template>
 <style scoped>
 .sample {
+  min-height: 130px;
+  grid-template-columns: minmax(0, 1fr);
   background: #f1f5ff;
   padding: 24px 12px;
   display: grid;
@@ -133,6 +156,33 @@ async function submit() {
 }
 .dark .preview {
   background: #202b41;
+}
+.sizes button {
+  flex: 1;
+  min-height: 42px;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sizes .on {
+  color: var(--primary);
+}
+.preview.compact {
+  width: min(258px, 100%);
+  min-height: 60px;
+  padding: 0 14px;
+  gap: 10px;
+}
+.compact small,
+.compact .icon span {
+  display: none;
+}
+.compact .icon img {
+  width: 22px;
+  height: 24px;
+}
+.compact .square {
+  width: 22px;
+  height: 22px;
 }
 .square {
   width: 24px;

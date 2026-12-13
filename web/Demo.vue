@@ -182,10 +182,20 @@ async function tab() {
   await nextTick()
   init()
 }
-onMounted(() => {
+onMounted(async () => {
+  window.addEventListener('hashchange', tab)
+  try {
+    const res = await fetch('/v1/appearance/local_demo', { credentials: 'omit' })
+    if (res.ok && action === 0 && (await res.json()).size === 'compact') {
+      compact.value = true
+      return
+    }
+  } catch {
+    /* keep the standard preview if preferences are unavailable */
+  }
+  if (action !== 0) return
   log('INFO', '验证组件已就绪，等待发起验证')
   init()
-  window.addEventListener('hashchange', tab)
 })
 onBeforeUnmount(() => {
   widget?.destroy()

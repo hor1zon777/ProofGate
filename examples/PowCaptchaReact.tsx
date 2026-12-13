@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Widget } from '../web/protocol'
 
-// Load /sdk/1.4.0/powcaptcha.js before mounting. The business server must
+// Load /sdk/1.4.1/powcaptcha.js before mounting. The business server must
 // verify the submitted powcaptcha-token before executing the protected action.
 export function PowCaptchaForm({ site }: { site: string }) {
   const container = useRef<HTMLDivElement>(null)

@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Widget } from '../web/protocol'
 
-// In the host HTML load /sdk/1.4.0/powcaptcha.js before mounting.
+// In the host HTML load /sdk/1.4.1/powcaptcha.js before mounting.
 const props = defineProps<{ site: string }>()
 const container = ref<HTMLElement>()
 const ready = ref(false),

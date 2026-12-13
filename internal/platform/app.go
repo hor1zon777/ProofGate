@@ -478,6 +478,9 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 		file = "frame.html"
 	case "/pow-kdf.wasm":
 		w.Header().Set("Content-Type", "application/wasm")
+	case "/sdk/1.4.0/powcaptcha.js":
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cache-Control", "public,max-age=31536000,immutable")
 	case sdkRoute, "/powcaptcha.js":
 		file = "powcaptcha.js"
 		w.Header().Set("Access-Control-Allow-Origin", "*")

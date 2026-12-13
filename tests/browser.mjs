@@ -163,6 +163,9 @@ try {
     .getByRole('button', { name: '外观' })
     .click()
   await page.getByPlaceholder('PowCaptcha').fill('Test Brand')
+  await page.getByRole('button', { name: /紧凑型/ }).click()
+  assert.equal((await page.locator('dialog .preview').boundingBox()).height, 60)
+  await snap('appearance-compact')
   await click('保存外观')
   await page.getByText('已更新组件外观').waitFor()
   assert.equal(
@@ -183,11 +186,20 @@ try {
   customer.on('pageerror', (e) => errors.push(e.message))
   customer.setDefaultTimeout(9000)
   await customer.goto(host)
-  await customer.frameLocator('iframe').getByText('Test Brand').waitFor()
-  assert.equal(await customer.evaluate(() => window.PowCaptcha.version), '1.4.0')
+  await customer.locator('iframe[width="258"][height="60"]').waitFor()
+  await customer.frameLocator('iframe').getByText('Test Brand').waitFor({ state: 'attached' })
+  assert.equal((await customer.frameLocator('iframe').getByRole('button').boundingBox()).height, 60)
+  assert.equal(await customer.evaluate(() => window.PowCaptcha.version), '1.4.1')
   await customer.frameLocator('iframe').getByRole('button').click()
   await customer.getByText('提交表单').click()
   await customer.getByText('服务端复验通过').waitFor()
+  await customer.evaluate(
+    (site) =>
+      window.PowCaptcha.render('#pow', { site, challenge: '/captcha/challenge', size: 'normal' }) && true,
+    id,
+  )
+  await customer.frameLocator('iframe').getByText('Test Brand').waitFor()
+  assert.equal(await customer.locator('iframe').getAttribute('height'), '82')
   await customer.close()
   const [compiled] = await build({
     plugins: [vue()],
