@@ -3,50 +3,120 @@ import { computed, ref, watch } from 'vue'
 import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
 import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
 import Modal from './Modal.vue'
+import RuleEditor from './RuleEditor.vue'
+import Reviews from './Reviews.vue'
+import Simulation from './Simulation.vue'
 type RecordItem = { actor: string; at: number; policy: string; version: number }
 type BanItem = { id: string; kind: string; subject: string; note: string; until_at: number }
 const selected = computed({ get: () => site.value?.id || '', set: (v) => (app.selected = v) })
-const groups: { title: string; help: string; fields: [keyof Policy, string, number, number, string][] }[] =
-  [
-    {
-      title: '计算与时效',
-      help: '采用 PBKDF2 / SHA-256，每次候选计算迭代 2,500 次。',
-      fields: [
-        ['work', '候选数量上限', 100, 2500, '普通档随机抽取计算目标。加难时最多翻倍，上限 2,500。'],
-        ['ttl', '有效期（秒）', 30, 300, '挑战和票据分别计时。到期需要重新验证。'],
+const groups: {
+  title: string
+  help: string
+  fields: [
+    keyof Pick<
+      Policy,
+      | 'work'
+      | 'ttl'
+      | 'cooldown'
+      | 'perIp'
+      | 'perSubject'
+      | 'perMinute'
+      | 'perSession'
+      | 'boost'
+      | 'stepUp'
+      | 'rollout'
+      | 'perDay'
+    >,
+    string,
+    number,
+    number,
+    string,
+  ][]
+}[] = [
+  {
+    title: '计算与时效',
+    help: '采用 PBKDF2 / SHA-256，每次候选计算迭代 2,500 次。',
+    fields: [
+      ['work', '候选数量上限', 100, 2500, '普通档随机抽取计算目标。加难时最多翻倍，上限 2,500。'],
+      ['ttl', '有效期（秒）', 30, 300, '挑战和票据分别计时。到期需要重新验证。'],
+    ],
+  },
+  {
+    title: '限流与配额',
+    help: '各维度独立计数，任一硬性配额耗尽都会拒绝请求。',
+    fields: [
+      ['perIp', '每个 IP / 分钟', 1, 100000000, '同一动作下的来源 IP 限制'],
+      ['perSession', '每个会话 / 分钟', 1, 100000000, '同一动作下的会话频率'],
+      ['perSubject', '每个业务对象 / 分钟', 1, 100000000, '按匿名账号或接收号码标识计数'],
+      ['cooldown', '冷却间隔（秒）', 0, 3600, '按对象计算，缺省时按会话。0 表示关闭。'],
+      ['perMinute', '站点 / 分钟', 1, 100000000, '使用令牌桶，按时间补充额度'],
+      ['perDay', '站点 / 天', 1, 100000000, '每天 UTC 00:00 重置'],
+    ],
+  },
+  {
+    title: '分级响应',
+    help: '按请求频率和近期异常评估风险。已进入追加验证的请求不会签发挑战。',
+    fields: [
+      ['boost', '提高难度阈值', 1, 99, '达到阈值后提高计算量'],
+      ['stepUp', '追加验证阈值', 2, 100, '高于加难阈值，由业务端核实身份'],
+      [
+        'rollout',
+        '策略生效比例（%）',
+        0,
+        100,
+        '按会话分组。0 仅记录命中，100 全量启用。硬性配额始终有效。',
       ],
-    },
-    {
-      title: '限流与配额',
-      help: '各维度独立计数，任一硬性配额耗尽都会拒绝请求。',
-      fields: [
-        ['perIp', '每个 IP / 分钟', 1, 100000000, '同一动作下的来源 IP 限制'],
-        ['perSession', '每个会话 / 分钟', 1, 100000000, '同一动作下的会话频率'],
-        ['perSubject', '每个业务对象 / 分钟', 1, 100000000, '按匿名账号或接收号码标识计数'],
-        ['cooldown', '冷却间隔（秒）', 0, 3600, '按对象计算，缺省时按会话。0 表示关闭。'],
-        ['perMinute', '站点 / 分钟', 1, 100000000, '使用令牌桶，按时间补充额度'],
-        ['perDay', '站点 / 天', 1, 100000000, '每天 UTC 00:00 重置'],
-      ],
-    },
-    {
-      title: '分级响应',
-      help: '按请求频率和近期异常评估风险。已进入追加验证的请求不会签发挑战。',
-      fields: [
-        ['boost', '提高难度阈值', 1, 99, '达到阈值后提高计算量'],
-        ['stepUp', '追加验证阈值', 2, 100, '高于加难阈值，由业务端核实身份'],
-        [
-          'rollout',
-          '策略生效比例（%）',
-          0,
-          100,
-          '按会话分组。0 仅记录命中，100 全量启用。硬性配额始终有效。',
-        ],
-      ],
-    },
-  ]
+    ],
+  },
+]
 const versions = ref<RecordItem[]>([]),
   bans = ref<BanItem[]>([]),
-  rules = ref<Policy>()
+  draft = ref<Policy>()
+const scope = ref('')
+const override = computed(() => !!scope.value && !!draft.value?.overrides?.[scope.value])
+const rules = computed({
+  get: () => (override.value ? draft.value!.overrides![scope.value] : draft.value!),
+  set: (v) => {
+    if (override.value) draft.value!.overrides![scope.value] = v
+    else draft.value = v
+  },
+})
+const disabled = computed(() => !canEdit.value || (!!scope.value && !override.value))
+function toggleOverride() {
+  if (!draft.value || !scope.value) return
+  if (override.value) {
+    delete draft.value.overrides![scope.value]
+    if (!Object.keys(draft.value.overrides!).length) delete draft.value.overrides
+  } else {
+    const clone = JSON.parse(JSON.stringify(draft.value))
+    delete clone.overrides
+    draft.value.overrides ??= {}
+    draft.value.overrides[scope.value] = clone
+  }
+}
+const comparison = computed(() => {
+  if (!site.value || !detail.value) return []
+  const prev = JSON.parse(detail.value.policy) as Policy,
+    cur = site.value.policy
+  const rows: { key: string; before: string; after: string }[] = []
+  const fields = groups.flatMap((g) => g.fields)
+  for (const a of ['', ...site.value.actions]) {
+    const x = a ? cur.overrides?.[a] : cur,
+      y = a ? prev.overrides?.[a] : prev
+    if (!x && !y) continue
+    const title = (a || '默认') + ' · '
+    for (const [k, name] of fields)
+      if (x?.[k] !== y?.[k])
+        rows.push({ key: title + name, before: String(x?.[k] ?? '继承'), after: String(y?.[k] ?? '继承') })
+    if (JSON.stringify(x?.rules || []) !== JSON.stringify(y?.rules || []))
+      rows.push({
+        key: title + '规则',
+        before: JSON.stringify(x?.rules || []),
+        after: JSON.stringify(y?.rules || []),
+      })
+  }
+  return rows
+})
 const tab = ref('rules'),
   modal = ref(''),
   pending = ref(false),
@@ -54,10 +124,10 @@ const tab = ref('rules'),
   detail = ref<RecordItem>()
 const block = ref({ kind: 'ip', value: '', minutes: 60, note: '' })
 const changed = computed(
-  () => rules.value && JSON.stringify(rules.value) !== JSON.stringify(site.value?.policy),
+  () => draft.value && JSON.stringify(draft.value) !== JSON.stringify(site.value?.policy),
 )
 function reset() {
-  if (site.value) rules.value = { ...site.value.policy }
+  if (site.value) draft.value = JSON.parse(JSON.stringify(site.value.policy))
 }
 async function load() {
   const id = selected.value
@@ -78,6 +148,7 @@ async function load() {
 watch(
   selected,
   () => {
+    scope.value = ''
     reset()
     void load()
   },
@@ -98,7 +169,10 @@ async function commit() {
       block.value = { kind: 'ip', value: '', minutes: 60, note: '' }
       notify('封禁已生效')
     } else {
-      const policy = modal.value === 'history' ? JSON.parse(detail.value!.policy) : rules.value
+      const policy: Policy = modal.value === 'history' ? JSON.parse(detail.value!.policy) : draft.value!
+      if (policy.overrides)
+        for (const action of Object.keys(policy.overrides))
+          if (!s.actions.includes(action)) delete policy.overrides[action]
       await api('sites/' + s.id, { ...s, policy })
       await refreshSites()
       reset()
@@ -143,9 +217,10 @@ function showHistory(record: RecordItem) {
   </div>
   <div v-else class="stack">
     <div class="spread wrap">
-      <div class="segment">
+      <div class="segment wrap">
         <button :class="{ on: tab === 'rules' }" @click="tab = 'rules'">策略配置</button>
         <button :class="{ on: tab === 'bans' }" @click="tab = 'bans'">封禁名单</button>
+        <button :class="{ on: tab === 'review' }" @click="tab = 'review'">决策复核</button>
         <button :class="{ on: tab === 'history' }" @click="tab = 'history'">版本历史</button>
       </div>
       <span class="pill" :class="site.active ? 'good' : ''">
@@ -153,6 +228,29 @@ function showHistory(record: RecordItem) {
       </span>
     </div>
     <form class="stack" v-if="tab === 'rules' && rules" @submit.prevent="open('publish')">
+      <section class="card pad spread wrap">
+        <label class="field">
+          策略范围
+          <select v-model="scope" aria-label="策略范围">
+            <option value="">站点默认</option>
+            <option v-for="a in site.actions" :value="a" :key="a">
+              {{ a }} · {{ draft?.overrides?.[a] ? '独立' : '继承' }}
+            </option>
+          </select>
+        </label>
+        <p class="small">
+          {{
+            scope
+              ? override
+                ? '使用独立参数，仍受站点总配额限制。'
+                : '当前动作继承默认参数。'
+              : '默认策略应用于没有独立配置的动作。'
+          }}
+        </p>
+        <button type="button" class="btn" v-if="scope && canEdit" @click="toggleOverride">
+          {{ override ? '恢复继承' : '设置独立策略' }}
+        </button>
+      </section>
       <div v-if="!canEdit" class="notice">当前账户只能查看此站点的策略。</div>
       <section class="card pad" v-for="group in groups" :key="group.title">
         <div class="group">
@@ -162,12 +260,12 @@ function showHistory(record: RecordItem) {
           </div>
           <div class="form-grid">
             <label v-for="[k, label, min, max, hint] in group.fields" :key="k" class="field">
-              {{ label }}
+              {{ scope && override ? label.replace('站点', '动作') : label }}
               <input
                 type="number"
                 :min="min"
                 :max="max"
-                :disabled="!canEdit"
+                :disabled="disabled"
                 required
                 v-model.number="rules[k]"
               />
@@ -176,6 +274,7 @@ function showHistory(record: RecordItem) {
           </div>
         </div>
       </section>
+      <RuleEditor v-model="rules" :disabled="disabled" />
       <div class="spread wrap save-row" v-if="canEdit">
         <span class="muted small">
           {{ changed ? '有未保存的修改' : '当前策略已保存' }} · v{{ site.version }}
@@ -185,6 +284,7 @@ function showHistory(record: RecordItem) {
             <Undo2 />
             撤销修改
           </button>
+          <button class="btn" type="button" @click="open('simulate')">历史模拟</button>
           <button class="btn primary" :disabled="!changed">
             <Save />
             发布策略
@@ -192,6 +292,14 @@ function showHistory(record: RecordItem) {
         </div>
       </div>
     </form>
+    <Reviews v-if="tab === 'review'" :site="site" :key="site.id" />
+    <Simulation
+      v-if="modal === 'simulate' && draft"
+      :site="site"
+      :scope="scope"
+      :draft="draft"
+      @close="open('')"
+    />
     <section class="card" v-if="tab === 'bans'">
       <div class="card-head">
         <h2>生效中的封禁</h2>
@@ -266,7 +374,7 @@ function showHistory(record: RecordItem) {
       </div>
     </section>
     <Modal
-      v-if="modal"
+      v-if="modal && modal !== 'simulate'"
       :title="
         modal === 'ban' ? '添加封禁' : modal === 'history' ? '策略版本 v' + detail?.version : '发布新策略'
       "
@@ -303,9 +411,11 @@ function showHistory(record: RecordItem) {
         </template>
         <template v-else>
           <div v-if="modal === 'history' && detail" class="details-list">
-            <div class="spread" v-for="field in groups.flatMap((g) => g.fields)" :key="field[0]">
-              <span>{{ field[1] }}</span>
-              <b>{{ JSON.parse(detail.policy)[field[0]] }}</b>
+            <p class="small">当前版本 → 选中版本</p>
+            <p v-if="!comparison.length" class="info-block">风险参数一致。</p>
+            <div class="spread" v-for="field in comparison" :key="field.key">
+              <span>{{ field.key }}</span>
+              <b style="overflow-wrap: anywhere; max-width: 65%">{{ field.before }} → {{ field.after }}</b>
             </div>
           </div>
           <p v-if="canEdit" class="notice warn">

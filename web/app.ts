@@ -7,7 +7,18 @@ export interface User {
   site: string
   grants: string
 }
+export type Condition = { signal: string; op: 'gte' | 'lt' | 'eq'; value: number }
+export interface CustomRule {
+  name: string
+  enabled: boolean
+  observe: boolean
+  effect: 'boost' | 'step_up' | 'deny'
+  match: 'any' | 'all'
+  conditions: Condition[]
+}
 export interface Policy {
+  overrides?: Record<string, Policy>
+  rules?: CustomRule[]
   work: number
   perIp: number
   perSession: number

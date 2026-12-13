@@ -61,10 +61,12 @@ func (s site) current(t *sql.Tx) error {
 }
 
 type riskDecision struct {
-	Level, Rule string
-	Work        int
-	Tags        []string
-	Reject      error
+	Level, Rule, Effect string
+	Features            signals
+	Observed            []string
+	Work                int
+	Tags                []string
+	Reject              error
 }
 type quota struct {
 	id               string
@@ -74,7 +76,7 @@ type quota struct {
 
 // Refill independently for each dimension. Changes are committed together only
 // after all quotas permit this operation. Daily quota resets at midnight UTC.
-func checkQuotas(t *sql.Tx, qs []quota, now time.Time) (int, string, error) {
+func checkQuotas(t *sql.Tx, qs []quota, now time.Time, record ...signals) (int, string, error) {
 	type change struct {
 		q     quota
 		spent float64
@@ -101,7 +103,11 @@ func checkQuotas(t *sql.Tx, qs []quota, now time.Time) (int, string, error) {
 			return 100, q.kind, nil
 		}
 		if q.kind == "subject" || q.kind == "session" || q.kind == "ip" {
-			highest = max(highest, int(math.Round(100*spent/size)))
+			used := int(math.Round(100 * spent / size))
+			highest = max(highest, used)
+			if len(record) > 0 {
+				record[0][q.kind] = used
+			}
 		}
 		changes = append(changes, change{q, spent + 1})
 	}
@@ -120,7 +126,7 @@ func isBanned(t *sql.Tx, site, tags string) (bool, error) {
 	return n != 0, e
 }
 func (a *App) assess(t *sql.Tx, s site, b issueBody) (riskDecision, error) {
-	p := s.Policy
+	p := s.Policy.forAction(b.Action)
 	d := riskDecision{Level: "normal", Rule: "baseline", Work: p.Work}
 	ip := net.ParseIP(b.RemoteIP)
 	if ip == nil || !opRE.MatchString(b.Session) || b.Subject != "" && !opRE.MatchString(b.Subject) {
@@ -146,10 +152,13 @@ func (a *App) assess(t *sql.Tx, s site, b issueBody) (riskDecision, error) {
 	}
 	prefix := s.ID + ":" + b.Action + ":"
 	qs := []quota{
-		{s.ID + ":day", p.PerDay, 86400, "day"},
-		{s.ID + ":minute", p.PerMinute, 60, "minute"},
+		{s.ID + ":day", s.Policy.PerDay, 86400, "day"},
+		{s.ID + ":minute", s.Policy.PerMinute, 60, "minute"},
 		{prefix + tags[0], p.PerIP, 60, "ip"},
 		{prefix + tags[1], p.PerSession, 60, "session"},
+	}
+	if _, ok := s.Policy.Overrides[b.Action]; ok {
+		qs = append(qs, quota{prefix + "day", p.PerDay, 86400, "day"}, quota{prefix + "minute", p.PerMinute, 60, "minute"})
 	}
 	if len(tags) > 2 {
 		qs = append(qs, quota{prefix + tags[2], p.PerSubject, 60, "subject"})
@@ -157,7 +166,8 @@ func (a *App) assess(t *sql.Tx, s site, b issueBody) (riskDecision, error) {
 	if p.Cooldown > 0 {
 		qs = append(qs, quota{prefix + "cool:" + tags[len(tags)-1], 1, p.Cooldown, "cooldown"})
 	}
-	score, rule, e := checkQuotas(t, qs, time.Now())
+	input := signals{}
+	score, rule, e := checkQuotas(t, qs, time.Now(), input)
 	if e != nil {
 		return d, e
 	}
@@ -167,26 +177,20 @@ func (a *App) assess(t *sql.Tx, s site, b issueBody) (riskDecision, error) {
 		d.Reject = limited
 		return d, nil
 	}
-	var recent int
-	e = t.QueryRow("SELECT count(*) FROM flows WHERE site=? AND action=? AND created>? AND (verdict='abuse' OR (expires<=? AND solved IS NULL)) AND json_extract(tags,'$[#-1]')=?", s.ID, b.Action, stamp()-600, stamp(), tags[len(tags)-1]).Scan(&recent)
+	var recent, abuse int
+	e = t.QueryRow(`SELECT count(*),count(CASE WHEN coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END)
+ FROM flows f LEFT JOIN decisions d ON d.id=f.id
+ WHERE f.site=? AND f.action=? AND f.created>? AND json_extract(f.tags,'$[#-1]')=?
+ AND (coalesce(nullif(d.review,''),f.verdict)='abuse' OR (f.expires<=? AND f.solved IS NULL AND d.review IS NOT 'legitimate'))`, s.ID, b.Action, stamp()-600, tags[len(tags)-1], stamp()).Scan(&recent, &abuse)
 	if e != nil {
 		return d, e
 	}
-	score += min(recent*10, 50)
-	group := int(keyed(a.key("rollout"), tags[1])[0]) * 100 / 256
-	if score >= p.Boost {
-		if group >= p.Rollout {
-			d.Rule = "observe"
-		} else if score >= p.StepUp {
-			d.Level = "high"
-			d.Rule = "step_up"
-			d.Reject = problem(403, "step_up_required", "请通过业务端追加身份验证")
-		} else {
-			d.Work = min(2500, p.Work*2)
-			d.Level = "elevated"
-			d.Rule = "boost"
-		}
-	}
+	input["recent"] = recent
+	input["abuse"] = abuse
+	input["score"] = score + min(recent*10, 50)
+	input["group"] = int(keyed(a.key("rollout"), tags[1])[0]) * 100 / 256
+	d = decide(p, input)
+	d.Tags = tags
 	return d, nil
 }
 

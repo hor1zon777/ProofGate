@@ -87,7 +87,15 @@ async function submit() {
       current.value = result.site
       mode.value = 'secret'
     } else if (mode.value === 'edit' && s) {
-      await api('sites/' + s.id, { ...s, ...fields, active: form.value.active })
+      const overrides = Object.fromEntries(
+        Object.entries(s.policy.overrides || {}).filter(([k]) => fields.actions.includes(k)),
+      )
+      await api('sites/' + s.id, {
+        ...s,
+        ...fields,
+        policy: { ...s.policy, overrides },
+        active: form.value.active,
+      })
       mode.value = ''
       notify('站点配置已保存')
     } else if (s) {

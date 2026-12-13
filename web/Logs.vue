@@ -14,6 +14,7 @@ interface AuditEntry {
   detail: string
 }
 const labels: Record<string, string> = {
+  'decision.review': '风控复核',
   'site.updated': '更新站点配置',
   'site.created': '创建站点',
   'account.activated': '完成账户设置',

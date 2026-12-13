@@ -267,6 +267,9 @@ func (a *App) Handler() http.Handler {
 				return
 			}
 			limit := int64(32 * 1024)
+			if strings.HasPrefix(r.URL.Path, "/api/sites/") {
+				limit = 512 << 10
+			}
 			if r.URL.Path == "/api/backups/import" {
 				limit = maxArchive
 			}
@@ -337,6 +340,9 @@ func (a *App) Handler() http.Handler {
 	admin("POST /api/sites/{id}", a.editSite)
 	admin("POST /api/sites/{id}/key", a.rotate)
 	admin("GET /api/sites/{id}/history", a.history)
+	admin("POST /api/sites/{id}/simulate", a.simulate)
+	admin("GET /api/sites/{id}/decisions", a.decisions)
+	admin("POST /api/sites/{id}/decisions/{flow}/review", a.review)
 	admin("GET /api/bans", a.bans)
 	admin("POST /api/bans", a.ban)
 	admin("POST /api/bans/{id}/remove", a.unban)

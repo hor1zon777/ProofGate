@@ -37,7 +37,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		return nil, busy
 	}
 	id := random(18)
-	expiry := time.Now().Add(time.Duration(s.Policy.TTL) * time.Second)
+	expiry := time.Now().Add(time.Duration(s.Policy.forAction(b.Action).TTL) * time.Second)
 	var decision riskDecision
 	err := a.db.tx(ctx, func(t *sql.Tx) error {
 		if e := s.current(t); e != nil {
@@ -49,6 +49,9 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 			return e
 		}
 		d := decision
+		if e = recordDecision(t, s, b.Action, id, d); e != nil {
+			return e
+		}
 		if d.Reject != nil {
 			return event(t, s, b.Action, id, "denied", d.Rule, d.Level, 0, "")
 		}
@@ -129,7 +132,7 @@ func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 		return nil, wrongProof
 	}
 	token := random(32)
-	deadline := stamp() + int64(s.Policy.TTL)
+	deadline := stamp() + int64(s.Policy.forAction(action).TTL)
 	ms := int64(min(max(b.Solution.Time, 0), float64(300000)))
 	var rejected bool
 	e = a.db.tx(ctx, func(t *sql.Tx) error {

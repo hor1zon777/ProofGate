@@ -14,17 +14,19 @@ import (
 const demoID = "local_demo"
 
 type policy struct {
-	Work       int `json:"work"`
-	PerIP      int `json:"perIp"`
-	PerSession int `json:"perSession"`
-	PerSubject int `json:"perSubject"`
-	PerMinute  int `json:"perMinute"`
-	PerDay     int `json:"perDay"`
-	Boost      int `json:"boost"`
-	StepUp     int `json:"stepUp"`
-	Rollout    int `json:"rollout"`
-	TTL        int `json:"ttl"`
-	Cooldown   int `json:"cooldown"`
+	Overrides  map[string]policy `json:"overrides,omitempty"`
+	Rules      []rule            `json:"rules,omitempty"`
+	Work       int               `json:"work"`
+	PerIP      int               `json:"perIp"`
+	PerSession int               `json:"perSession"`
+	PerSubject int               `json:"perSubject"`
+	PerMinute  int               `json:"perMinute"`
+	PerDay     int               `json:"perDay"`
+	Boost      int               `json:"boost"`
+	StepUp     int               `json:"stepUp"`
+	Rollout    int               `json:"rollout"`
+	TTL        int               `json:"ttl"`
+	Cooldown   int               `json:"cooldown"`
 }
 
 func standard() policy {
@@ -42,7 +44,7 @@ func (p policy) validate() error {
 			return invalid("配额必须为 1 到 100000000 之间的整数")
 		}
 	}
-	return nil
+	return p.checkRules()
 }
 
 type site struct {
@@ -77,6 +79,11 @@ func (s site) validate() error {
 	for _, v := range s.Actions {
 		if !actionRE.MatchString(v) {
 			return invalid("动作名以小写字母开头，仅允许小写字母、数字、下划线和连字符，最长 32 位")
+		}
+	}
+	for k := range s.Policy.Overrides {
+		if !slices.Contains(s.Actions, k) {
+			return invalid("独立策略需要对应的业务动作")
 		}
 	}
 	return s.Policy.validate()
