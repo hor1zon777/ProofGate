@@ -32,7 +32,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Windows archive failed" }
     tar.exe -czf (Join-Path $out 'ProofGate-linux-amd64.tar.gz') web/protocol.ts @shared -C $out bin/proofgate
     if ($LASTEXITCODE -ne 0) { throw "Linux archive failed" }
-    $sources = @('wasm/Cargo.toml','wasm/Cargo.lock','wasm/src','cmd','internal','tests','scripts','go.mod','go.sum','package.json','package-lock.json','.gitignore','.prettierrc.json','Start-ProofGate.cmd','web')
+    $sources = @('Dockerfile','compose.yaml','.dockerignore','wasm/Cargo.toml','wasm/Cargo.lock','wasm/src','cmd','internal','tests','scripts','go.mod','go.sum','package.json','package-lock.json','.gitignore','.prettierrc.json','Start-ProofGate.cmd','web')
     tar.exe -a -cf (Join-Path $out 'ProofGate-source.zip') --exclude web/dist @sources @shared
     if ($LASTEXITCODE -ne 0) { throw "Source archive failed" }
     $hashes = foreach ($item in @('ProofGate-windows-amd64.zip','ProofGate-linux-amd64.tar.gz','ProofGate-source.zip')) {

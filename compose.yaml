@@ -1,0 +1,27 @@
+services:
+  proofgate:
+    build: .
+    image: proofgate:local
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 45s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,nosuid,nodev
+    volumes:
+      - state:/var/lib/proofgate
+    command:
+      - -addr=127.0.0.1:8787
+      - -data=/var/lib/proofgate/data
+      - -setup-file
+      - -origin=${PROOFGATE_ORIGIN:-http://127.0.0.1:8787}
+      - -admin-origin=${PROOFGATE_ADMIN_ORIGIN:-}
+      - -proxy=${PROOFGATE_PROXY:-}
+      - -demo=${PROOFGATE_DEMO:-auto}
+
+volumes:
+  state:
+    name: proofgate-state

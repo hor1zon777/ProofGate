@@ -1,0 +1,26 @@
+# Only send files used by the build stages.
+**
+!go.mod
+!go.sum
+!package.json
+!package-lock.json
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!web/
+!web/**
+!examples/
+!examples/*.tsx
+!examples/*.vue
+!tests/
+!tests/frameworks.ts
+!THIRD_PARTY_NOTICES.txt
+web/dist/
+**/node_modules/
+**/.env*
+**/*.key
+**/*.pem
+**/*.sqlite*
+**/*.pcbk
+**/SETUP.txt
