@@ -14,25 +14,103 @@ function render(target: HTMLElement | string, options: Options): Widget {
   ) {
     throw new Error('PowCaptcha: 服务来源无效')
   }
+  const mode = options.mode || 'click'
+  const trigger =
+    mode === 'button'
+      ? typeof options.trigger === 'string'
+        ? document.querySelector(options.trigger)
+        : options.trigger
+      : null
+  if (mode === 'button' && (!(trigger instanceof HTMLButtonElement) || root.contains(trigger)))
+    throw new Error('PowCaptcha: 请指定容器之外的验证按钮')
+  const button = trigger instanceof HTMLButtonElement ? trigger : null
+  const form = button?.type === 'submit' ? button.form : null
+  const en =
+    options.language === 'en' ||
+    (options.language === 'auto' && !navigator.language.toLowerCase().startsWith('zh'))
   mounted.get(root)?.destroy()
   const frame = document.createElement('iframe')
   const src = new URL('/frame', service)
   src.searchParams.set('site', options.site)
   src.searchParams.set('parent', location.origin)
   src.searchParams.set('theme', options.theme || 'auto')
+  src.searchParams.set('lang', en ? 'en' : 'zh-CN')
+  src.searchParams.set('mode', mode)
+  src.searchParams.set('size', options.size || 'normal')
   frame.src = src.href
-  frame.title = 'PowCaptcha 安全验证'
+  frame.title = en ? 'PowCaptcha verification' : 'PowCaptcha 安全验证'
   frame.referrerPolicy = 'no-referrer'
-  frame.width = '330'
-  frame.height = '82'
+  frame.width = options.size === 'compact' ? '258' : '330'
+  frame.height = options.size === 'compact' ? '60' : '82'
   frame.style.cssText = 'display:block;border:0;max-width:100%;background:transparent;color-scheme:normal'
   const field = document.createElement('input')
   field.type = 'hidden'
   field.name = 'powcaptcha-token'
+  const status = document.createElement('span'),
+    renew = document.createElement('button'),
+    alternative = document.createElement('button')
+  status.setAttribute('role', 'status')
+  status.setAttribute('aria-live', 'polite')
+  alternative.type = 'button'
+  alternative.textContent = en ? 'Use another method' : '使用其他验证方式'
+  renew.type = 'button'
+  renew.textContent = en ? 'Try again' : '重新验证'
+  renew.hidden = true
   root.replaceChildren(frame, field)
+  if (mode === 'invisible') {
+    frame.tabIndex = -1
+    frame.setAttribute('aria-hidden', 'true')
+    frame.style.cssText +=
+      ';position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;pointer-events:none'
+    status.style.cssText = 'display:block;font-size:13px;line-height:1.5;color:inherit'
+    root.append(status, renew)
+  }
+  if (options.onAlternative) root.append(alternative)
+  let continueSubmit = false
+  let phase: Update['phase'] = 'ready'
+  function announce(state: Update) {
+    phase = state.phase
+    const retry = ['expired', 'cancelled', 'error'].includes(phase)
+    if (retry) continueSubmit = false
+    if (mode === 'invisible') {
+      const text: Record<string, string> = en
+        ? {
+            solved: 'Verification complete',
+            ready: '',
+            cancelled: 'Verification cancelled',
+            expired: 'Verification expired',
+            error: 'Verification failed',
+          }
+        : {
+            solved: '验证通过',
+            ready: '',
+            cancelled: '验证已取消',
+            expired: '验证已过期',
+            error: '验证未完成',
+          }
+      status.textContent =
+        state.message || text[phase] || (en ? 'Verifying on this device…' : '正在本机验证…')
+      renew.hidden = !retry
+    }
+    options.onState?.(state)
+    if (phase === 'error')
+      options.onError?.(state.message || (en ? 'Verification failed' : '验证失败'), state.code)
+    if (phase === 'expired') {
+      const seq = generation
+      options.onExpire?.()
+      if (
+        alive &&
+        options.refresh === 'auto' &&
+        seq === generation &&
+        mode !== 'button' &&
+        !document.hidden
+      )
+        send('execute')
+    }
+  }
   let alive = true,
     ready = false,
-    pending = options.mode === 'auto',
+    pending = ['auto', 'managed', 'invisible'].includes(mode),
     generation = 0
   let controller: AbortController | undefined
   const send = (kind: string, props: object = {}) =>
@@ -44,6 +122,7 @@ function render(target: HTMLElement | string, options: Options): Widget {
     controller = new AbortController()
     const signal = controller.signal
     const current = controller
+    let code = ''
     const timer = setTimeout(() => current.abort(), 12000)
     try {
       let challenge: Challenge
@@ -57,15 +136,20 @@ function render(target: HTMLElement | string, options: Options): Widget {
           body: '{}',
           signal,
           cache: 'no-store',
+          redirect: 'error',
         })
         const body = await resp.json()
-        if (!resp.ok) throw new Error(body.message || '暂时无法获取挑战')
+        if (!resp.ok) {
+          code = String(body.code || '')
+          throw new Error(body.message || '暂时无法获取挑战')
+        }
         challenge = body
       }
       if (alive && seq === generation && !signal.aborted) send('challenge', { challenge })
     } catch (err) {
       if (alive && seq === generation)
         send('failure', {
+          code,
           message: err instanceof Error && !signal.aborted ? err.message : '获取挑战超时，请重试',
         })
     } finally {
@@ -74,9 +158,12 @@ function render(target: HTMLElement | string, options: Options): Widget {
   }
   const boot = setTimeout(() => {
     if (alive && !ready) {
-      const message = '组件未能加载，请检查站点与来源配置'
-      options.onState?.({ phase: 'error', message })
-      options.onError?.(message)
+      announce({
+        phase: 'error',
+        message: en
+          ? 'Unable to load verification. Check the site origin.'
+          : '组件未能加载，请检查站点与来源配置',
+      })
     }
   }, 8000)
   const listener = (event: MessageEvent) => {
@@ -102,33 +189,48 @@ function render(target: HTMLElement | string, options: Options): Widget {
       const state: Update = update
       if (state.phase === 'solved' && typeof token === 'string' && token.length === 43) {
         field.value = token
-        options.onState?.(state)
+        const submit = continueSubmit
+        continueSubmit = false
+        announce(state)
         options.onSuccess?.(token)
+        if (submit && alive && field.value === token && form && button && button.form === form)
+          form.requestSubmit(button)
         return
       }
       field.value = ''
-      options.onState?.(state)
-      if (state.phase === 'error') options.onError?.(state.message || '验证失败')
-      if (state.phase === 'expired') options.onExpire?.()
+      announce(state)
     }
   }
   window.addEventListener('message', listener)
-  const widget = {
+  const submit = (e: SubmitEvent) => {
+    if ((e.submitter && e.submitter !== button) || field.value) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    continueSubmit = true
+    widget.execute()
+  }
+  const triggerClick = (e: MouseEvent) => {
+    if (field.value) return
+    e.preventDefault()
+    widget.execute()
+  }
+  const widget: Widget = {
     reset() {
       generation++
       controller?.abort()
       field.value = ''
-      pending = false
+      pending = continueSubmit = false
       send('reset')
     },
     cancel() {
       generation++
       controller?.abort()
-      pending = false
+      pending = continueSubmit = false
       field.value = ''
       send('cancel')
     },
     execute() {
+      if (!alive || field.value || ['working', 'paused', 'solving', 'issuing'].includes(phase)) return
       if (ready) send('execute')
       else pending = true
     },
@@ -143,11 +245,23 @@ function render(target: HTMLElement | string, options: Options): Widget {
       controller?.abort()
       clearTimeout(boot)
       window.removeEventListener('message', listener)
+      form?.removeEventListener('submit', submit, true)
+      button?.removeEventListener('click', triggerClick, true)
+      status.remove()
+      renew.remove()
+      alternative.remove()
       frame.remove()
       field.remove()
     },
   }
+  renew.onclick = () => widget.execute()
+  alternative.onclick = () => {
+    widget.cancel()
+    options.onAlternative?.()
+  }
+  if (form) form.addEventListener('submit', submit, true)
+  else button?.addEventListener('click', triggerClick, true)
   mounted.set(root, widget)
   return widget
 }
-window.PowCaptcha = { render }
+window.PowCaptcha = { render, version: '1.4.0' }

@@ -317,6 +317,9 @@ func (a *App) Handler() http.Handler {
 		})
 	}
 
+	api("GET /v1/appearance/{id}", a.publicBrand)
+	admin("GET /api/sites/{id}/appearance", a.editBrand)
+	admin("POST /api/sites/{id}/appearance", a.editBrand)
 	api("POST /v1/challenges", a.challenges)
 	api("POST /v1/solutions", a.solutions)
 	api("POST /v1/siteverify", a.siteVerify)
@@ -452,7 +455,13 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 		file = "frame.html"
 	case "/pow-kdf.wasm":
 		w.Header().Set("Content-Type", "application/wasm")
-	case "/powcaptcha.js", "/mark.svg":
+	case sdkRoute, "/powcaptcha.js":
+		file = "powcaptcha.js"
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if p == sdkRoute {
+			w.Header().Set("Cache-Control", "public,max-age=31536000,immutable")
+		}
+	case "/mark.svg":
 	default:
 		if !strings.HasPrefix(p, "/assets/") || !fs.ValidPath(file) {
 			http.NotFound(w, r)

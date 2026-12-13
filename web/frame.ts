@@ -6,21 +6,57 @@ const target = params.get('parent') || ''
 const site = params.get('site')
 const root = document.querySelector<HTMLElement>('#app')!
 const theme = params.get('theme')
-if (theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches))
-  document.documentElement.classList.add('dark')
+const en = params.get('lang') === 'en'
+document.documentElement.lang = en ? 'en' : 'zh-CN'
+const scheme = matchMedia('(prefers-color-scheme:dark)')
+function paint() {
+  document.documentElement.classList.toggle(
+    'dark',
+    theme === 'dark' || (theme === 'auto' && scheme.matches),
+  )
+}
+scheme.addEventListener('change', paint)
+paint()
+if (params.get('size') === 'compact') document.documentElement.classList.add('compact')
+let pending: Challenge | undefined
 root.innerHTML = `<button type="button" class="widget"><span class="selector"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"><path d="m5 12 4 4 10-10"/></svg></span><span class="caption" aria-live="polite"><b></b><small></small></span><span class="emblem"><img src="/mark.svg" alt=""/><strong>PowCaptcha</strong></span></button>`
 const button = root.querySelector('button')!
-const labels: Record<Phase, [string, string]> = {
-  ready: ['点击验证', '安全检查 · 工作量证明'],
-  issuing: ['正在获取挑战', '请稍候'],
-  working: ['正在验证', '在本机计算 · 点击取消'],
-  paused: ['已暂停', '页面可见后继续'],
-  cancelled: ['已取消', '点击重新开始'],
-  solving: ['正在校验结果', '即将完成'],
-  solved: ['验证通过', '工作量证明已完成'],
-  expired: ['验证已过期', '点击重新验证'],
-  error: ['点击重试', '验证未完成'],
+if (site) {
+  void fetch('/v1/appearance/' + encodeURIComponent(site), { credentials: 'omit' })
+    .then(async (res) => {
+      if (!res.ok) return
+      const view = await res.json()
+      if (view.brand) root.querySelector('strong')!.textContent = view.brand
+      if (view.logo?.startsWith('data:image/png;base64,')) root.querySelector('img')!.src = view.logo
+      if (/^#[0-9a-f]{6}$/i.test(view.color)) root.style.setProperty('--primary', view.color)
+    })
+    .catch(() => {})
 }
+const labels: Record<Phase, [string, string]> = en
+  ? {
+      ready: ['Click to verify', 'Proof of work'],
+      confirm: ['Click to continue', 'Additional computation'],
+      issuing: ['Preparing…', 'Please wait'],
+      working: ['Verifying…', 'Click to cancel'],
+      paused: ['Paused', 'Return to continue'],
+      cancelled: ['Cancelled', 'Click to restart'],
+      solving: ['Checking…', 'Almost done'],
+      solved: ['Verified', 'Proof accepted'],
+      expired: ['Expired', 'Click to try again'],
+      error: ['Try again', 'Verification failed'],
+    }
+  : {
+      confirm: ['点击继续验证', '需要额外计算'],
+      ready: ['点击验证', '安全检查 · 工作量证明'],
+      issuing: ['正在获取挑战', '请稍候'],
+      working: ['正在验证', '在本机计算 · 点击取消'],
+      paused: ['已暂停', '页面可见后继续'],
+      cancelled: ['已取消', '点击重新开始'],
+      solving: ['正在校验结果', '即将完成'],
+      solved: ['验证通过', '工作量证明已完成'],
+      expired: ['验证已过期', '点击重新验证'],
+      error: ['点击重试', '验证未完成'],
+    }
 let phase: Phase = 'ready',
   generation = 0,
   timer: number | undefined,
@@ -30,7 +66,7 @@ const send = (kind: string, extra: object = {}) =>
   parent.postMessage({ channel: 'pc/1', kind, ...extra }, target)
 function show(
   next: Phase,
-  details: { message?: string; ms?: number; id?: string; algorithm?: string } = {},
+  details: { message?: string; code?: string; ms?: number; id?: string; algorithm?: string } = {},
   token?: string,
 ) {
   phase = next
@@ -38,6 +74,7 @@ function show(
   button.disabled = ['solving', 'solved', 'issuing', 'paused'].includes(next)
   root.querySelector('b')!.textContent = labels[next][0]
   const small = root.querySelector('small')!
+  button.setAttribute('aria-label', labels[next][0] + ' · ' + (details.message || labels[next][1]))
   small.textContent = details.message || labels[next][1]
   small.title = small.textContent
   if (target && parent !== window) send('state', { update: { phase, ...details }, token })
@@ -47,6 +84,7 @@ let job:
   | { challenge: Challenge; elapsed: number; counter: number; started: number; limit: number; duty: number }
   | undefined
 function stop() {
+  pending = undefined
   job = undefined
   generation++
   worker?.terminate()
@@ -55,12 +93,21 @@ function stop() {
   request = undefined
   clearTimeout(timer)
 }
-function error(message: string) {
+function error(message: string, code = '') {
+  if (en)
+    message =
+      code === 'step_up_required'
+        ? 'Additional verification required'
+        : code === 'rate_limited'
+          ? 'Please try again later'
+          : message.includes('超时')
+            ? 'Verification timed out'
+            : 'Verification could not complete'
   stop()
-  show('error', { message })
+  show('error', { message, code })
 }
 function begin() {
-  if (button.disabled || phase === 'working') return
+  if (button.disabled || phase === 'working' || phase === 'confirm') return
   stop()
   if (!isSecureContext || !crypto.subtle) {
     error('请使用安全连接')
@@ -140,6 +187,19 @@ function run(c: Challenge) {
     return
   }
   clearTimeout(timer)
+  if (params.get('mode') === 'managed' && p.data.interaction === 'click' && phase !== 'confirm') {
+    pending = c
+    show('confirm', { id: p.data.id, algorithm: p.algorithm })
+    timer = window.setTimeout(
+      () => {
+        stop()
+        show('expired')
+      },
+      Math.max(0, p.expiresAt * 1000 - Date.now()),
+    )
+    return
+  }
+  pending = undefined
   const limit = Math.max(1000, Math.min(5000, Number(p.data.mobileMs) || 4000))
   job = {
     challenge: c,
@@ -218,7 +278,7 @@ if (parent !== window && /^https?:\/\/[^/?#]+$/.test(target)) {
         if (phase === 'issuing') run(e.data.challenge)
         break
       case 'failure':
-        if (phase === 'issuing') error(String(e.data.message).slice(0, 72))
+        if (phase === 'issuing') error(String(e.data.message).slice(0, 72), String(e.data.code || ''))
         break
       case 'cancel':
         cancel()
@@ -232,7 +292,8 @@ if (parent !== window && /^https?:\/\/[^/?#]+$/.test(target)) {
         break
     }
   })
-  button.onclick = () => (phase === 'working' ? cancel() : begin())
+  button.onclick = () =>
+    phase === 'working' ? cancel() : pending && phase === 'confirm' ? run(pending) : begin()
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('pagehide', stop)
   show('ready')

@@ -107,6 +107,7 @@ export const app = reactive<{
   origin: string
   demo: boolean
   setup: boolean
+  sdk?: { version: string; path: string; integrity?: string }
   setupFile: boolean
   selected: string
   refresh: number
@@ -222,8 +223,10 @@ export async function loadSession() {
     setupFile?: boolean
     demo: boolean
     maintenance?: boolean
+    sdk?: { version: string; path: string; integrity?: string }
   }>('session')
   if (data.maintenance) throw new APIError('maintenance', '正在进行数据库维护，请稍后重试')
+  app.sdk = data.sdk
   app.origin = data.origin
   app.setup = !!data.setup
   app.setupFile = !!data.setupFile

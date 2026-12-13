@@ -137,3 +137,41 @@ small {
     display: none;
   }
 }
+.widget[data-state='confirm'] .selector {
+  border-color: var(--primary);
+}
+.widget:focus-visible {
+  outline-color: var(--primary);
+}
+.emblem {
+  max-width: 92px;
+}
+.emblem img {
+  object-fit: contain;
+}
+.emblem strong {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.compact .widget {
+  height: 60px;
+  padding: 0 14px;
+  gap: 10px;
+}
+.compact .caption small,
+.compact .emblem strong {
+  display: none;
+}
+.compact .caption b {
+  font-size: 14px;
+}
+.compact .selector {
+  width: 22px;
+  height: 22px;
+}
+.compact .emblem img {
+  width: 22px;
+  height: 24px;
+}

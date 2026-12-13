@@ -1,3 +1,5 @@
+import { build } from 'vite'
+import vue from '@vitejs/plugin-vue'
 import { chromium } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
@@ -102,6 +104,25 @@ try {
   await click('自动验证')
   await button('再试一次').waitFor()
   console.log('PASS interactive and automatic widget, backend verification and responsive layout')
+  await click('按钮')
+  await page.getByLabel('紧凑').check()
+  await page.getByLabel('组件语言').selectOption('en')
+  await page.frameLocator('iframe').getByText('Click to verify').waitFor()
+  assert.equal(await page.locator('iframe').getAttribute('height'), '60')
+  await click('验证并提交')
+  await button('再试一次').waitFor()
+  await click('无感')
+  await page
+    .locator('[role=status]')
+    .getByText('Verification complete')
+    .or(page.getByText('Verification complete', { exact: true }))
+    .first()
+    .waitFor()
+  await button('再试一次').waitFor()
+  await click('托管')
+  await page.frameLocator('iframe').getByText('Verified', { exact: true }).waitFor()
+  await button('再试一次').waitFor()
+  console.log('PASS button, invisible and managed modes, compact sizing and English text')
   await page.getByText('接入指南', { exact: true }).click()
   await page.getByText('2. 在网页中嵌入组件').waitFor()
   await page.goto(origin + '/admin')
@@ -135,6 +156,18 @@ try {
   await click('显示')
   const [id, secret] = await page.locator('dialog code').allTextContents()
   await click('已妥善保存')
+  await page
+    .locator('article')
+    .filter({ hasText: '业务接入示例' })
+    .getByRole('button', { name: '外观' })
+    .click()
+  await page.getByPlaceholder('PowCaptcha').fill('Test Brand')
+  await click('保存外观')
+  await page.getByText('已更新组件外观').waitFor()
+  assert.equal(
+    (await (await context.request.get(origin + '/v1/appearance/' + id)).json()).brand,
+    'Test Brand',
+  )
   await snap('sites')
   await mobile()
   await snap('sites-mobile')
@@ -149,10 +182,37 @@ try {
   customer.on('pageerror', (e) => errors.push(e.message))
   customer.setDefaultTimeout(9000)
   await customer.goto(host)
+  await customer.frameLocator('iframe').getByText('Test Brand').waitFor()
+  assert.equal(await customer.evaluate(() => window.PowCaptcha.version), '1.4.0')
   await customer.frameLocator('iframe').getByRole('button').click()
   await customer.getByText('提交表单').click()
   await customer.getByText('服务端复验通过').waitFor()
   await customer.close()
+  const [compiled] = await build({
+    plugins: [vue()],
+    configFile: false,
+    logLevel: 'error',
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    build: {
+      write: false,
+      lib: { entry: resolve('tests/frameworks.ts'), name: 'PowTest', formats: ['iife'] },
+    },
+  })
+  const source = compiled.output.find((v) => v.type === 'chunk').code
+  for (const kind of ['vue', 'react', 'button']) {
+    const client = await context.newPage()
+    client.setDefaultTimeout(9000)
+    client.on('pageerror', (e) => errors.push(e.message))
+    await client.goto(host)
+    await client.evaluate(() => widget.destroy())
+    await client.addScriptTag({ content: source })
+    await client.evaluate(([kind, site]) => window.PowTest.mount(kind, site), [kind, id])
+    const submitted = client.waitForResponse((r) => r.url() === host + '/submit').catch(() => null)
+    await client.getByRole('button', { name: '提交', exact: true }).click()
+    assert.equal((await submitted)?.status(), 200)
+    await client.close()
+  }
+  console.log('PASS native form submit, Vue and React forms')
   console.log('PASS new site and cross-origin iframe on a separate Node.js business server')
   await nav('风控策略')
   await page.locator('select[aria-label="选择站点"]').selectOption(id)

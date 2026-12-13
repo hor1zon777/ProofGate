@@ -26,7 +26,13 @@ import type { Widget, Update } from './protocol'
 const guide = ref(location.hash === '#guide')
 const origin = location.origin
 const host = ref<HTMLDivElement>()
-const auto = ref(false),
+const modes = { click: '点击验证', auto: '自动验证', managed: '托管', invisible: '无感', button: '按钮' }
+const mode = ref<keyof typeof modes>('click')
+const lang = ref<'zh-CN' | 'en'>('zh-CN')
+const compact = ref(false)
+const trigger = ref<HTMLButtonElement>()
+const waiting = ref(false)
+const auto = computed(() => mode.value !== 'click'),
   dark = ref(false),
   stage = ref(0),
   complete = ref(false),
@@ -58,6 +64,7 @@ function init() {
   action++
   widget?.destroy()
   error.value = ''
+  waiting.value = false
   stage.value = 0
   complete.value = checking.value = tokenReady.value = false
   timings.value = [null, null, null, null]
@@ -65,7 +72,10 @@ function init() {
   widget = window.PowCaptcha.render(host.value, {
     site: 'local_demo',
     challenge: '/demo/challenge',
-    mode: auto.value ? 'auto' : 'click',
+    mode: mode.value,
+    trigger: trigger.value,
+    language: lang.value,
+    size: compact.value ? 'compact' : 'normal',
     theme: dark.value ? 'dark' : 'light',
     onState: update,
     onSuccess() {
@@ -77,7 +87,11 @@ function init() {
 function update(e: Update) {
   const ms = Math.round(performance.now() - clock)
   clock = performance.now()
+  waiting.value = e.phase === 'confirm'
   switch (e.phase) {
+    case 'confirm':
+      log('INFO', '当前操作需要点击确认。')
+      break
     case 'ready':
       break
     case 'issuing':
@@ -158,12 +172,7 @@ async function submit() {
     if (seq === action) checking.value = false
   }
 }
-watch(dark, init)
-function toggleMode(next: boolean) {
-  if (next === auto.value) return
-  auto.value = next
-  init()
-}
+watch([dark, mode, lang, compact], init, { flush: 'post' })
 function reset() {
   log('INFO', '已重置验证组件')
   init()
@@ -237,16 +246,18 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="stage" :class="{ dark }">
-            <div class="demo-box">
+            <div class="demo-box" :class="{ compact }">
               <div ref="host" class="iframe-host"></div>
-              <button v-if="error && !tokenReady" class="btn big primary" @click="reset">
+              <button v-show="error && !tokenReady" class="btn big primary" @click="reset">
                 重新验证
                 <RefreshCw />
               </button>
               <button
-                v-else
+                v-show="!(error && !tokenReady)"
+                type="button"
+                ref="trigger"
                 class="btn big primary"
-                :disabled="!complete && (!tokenReady || checking)"
+                :disabled="!complete && (checking || (!tokenReady && (mode !== 'button' || stage > 0)))"
                 @click="submit"
               >
                 <template v-if="complete">
@@ -258,17 +269,33 @@ onBeforeUnmount(() => {
                   <LoaderCircle class="spin" />
                 </template>
                 <template v-else>
-                  提交验证
+                  {{ mode === 'button' ? '验证并提交' : '提交验证' }}
                   <ArrowRight />
                 </template>
               </button>
             </div>
           </div>
-          <div class="demo-footer spread">
-            <span>交互方式</span>
-            <div class="segment">
-              <button :class="{ on: !auto }" @click="toggleMode(false)">点击验证</button>
-              <button :class="{ on: auto }" @click="toggleMode(true)">自动验证</button>
+          <div class="demo-footer stack">
+            <div class="spread wrap">
+              <span>交互方式</span>
+              <div class="segment wrap">
+                <button v-for="(label, k) in modes" :key="k" :class="{ on: mode === k }" @click="mode = k">
+                  {{ label }}
+                </button>
+              </div>
+            </div>
+            <div class="spread wrap">
+              <span>显示选项</span>
+              <div class="row">
+                <label class="check-line">
+                  <input type="checkbox" v-model="compact" />
+                  紧凑
+                </label>
+                <select v-model="lang" aria-label="组件语言">
+                  <option value="zh-CN">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
             </div>
           </div>
         </section>
@@ -333,7 +360,11 @@ onBeforeUnmount(() => {
                 stage === 4
                   ? '计算已完成，点击「提交验证」核销票据。'
                   : auto
-                    ? '组件会自动开始计算并提交验证。'
+                    ? waiting
+                      ? '请在验证框中确认，继续完成计算。'
+                      : mode === 'button'
+                        ? '点击「验证并提交」启动计算。'
+                        : '组件会自动开始计算并提交验证。'
                     : '点击预览中的验证框，开始本机计算。'
               }}
             </div>
@@ -505,6 +536,9 @@ onBeforeUnmount(() => {
   min-height: 280px;
   transition: background-color 0.2s;
 }
+.stage.dark .iframe-host {
+  color: #dce6fd;
+}
 .stage.dark {
   background-color: #111e37;
   background-image:
@@ -540,6 +574,24 @@ onBeforeUnmount(() => {
   box-shadow:
     0 8px 24px #1838840e,
     0 2px 5px #203a6a09;
+}
+.demo-box.compact {
+  width: min(258px, 100%);
+}
+.demo-footer .check-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.demo-footer select {
+  height: 30px;
+  font-size: 12px;
+}
+.demo-footer.stack {
+  gap: 10px;
+}
+.demo-footer .segment button {
+  padding-inline: 10px;
 }
 .demo-footer {
   border-top: 1px solid var(--line);

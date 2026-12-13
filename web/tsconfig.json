@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "jsx": "react-jsx",
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
@@ -13,6 +14,6 @@
     "useDefineForClassFields": true,
     "noEmit": true
   },
-  "include": ["**/*.ts", "**/*.vue"],
+  "include": ["**/*.ts", "../tests/frameworks.ts", "**/*.vue", "../examples/*.tsx", "../examples/*.vue"],
   "exclude": ["dist"]
 }

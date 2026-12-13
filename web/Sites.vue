@@ -19,6 +19,8 @@ import {
 } from '@lucide/vue'
 import { app, api, owner, canKey, refreshSites, copy, notify, time, errorText, type Site } from './app'
 import Modal from './Modal.vue'
+import Appearance from './Appearance.vue'
+const branded = ref<Site>()
 import OTP from './OTP.vue'
 const query = ref('')
 const sites = computed(() =>
@@ -191,6 +193,7 @@ async function saveKey() {
             <CodeXml />
             接入指南
           </button>
+          <button v-if="owner" class="btn small" @click="branded = s">外观</button>
           <button v-if="owner" class="btn small" @click="open('edit', s)">
             <Settings2 />
             编辑
@@ -231,6 +234,7 @@ async function saveKey() {
       </div>
     </article>
   </section>
+  <Appearance v-if="branded" :site="branded" @close="branded = undefined" />
   <Modal v-if="mode" :title="labels[mode]" :busy="busy" @close="open('')">
     <form @submit.prevent="submit" v-if="mode !== 'secret'" class="stack">
       <template v-if="mode === 'create' || mode === 'edit'">

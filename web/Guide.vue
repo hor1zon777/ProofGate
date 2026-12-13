@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { Check, Copy, KeyRound, BookOpen } from '@lucide/vue'
-import type { Site } from './app'
+import { app, type Site } from './app'
 const props = defineProps<{ origin: string; site?: Site }>()
 const copied = ref(-1),
   failed = ref(false)
@@ -37,7 +37,10 @@ Content-Type: application/json
     code:
       '<div id="pow"></div>\n<script src="' +
       props.origin +
-      '/powcaptcha.js"><' +
+      (app.sdk?.path || '/sdk/1.4.0/powcaptcha.js') +
+      '"' +
+      (app.sdk?.integrity ? ' integrity="' + app.sdk.integrity + '" crossorigin="anonymous"' : '') +
+      '><' +
       '/script>\n<script>\n  PowCaptcha.render("#pow", {\n    site: "' +
       (props.site?.id || '你的 Site Key') +
       '",\n    challenge: "/captcha/challenge",\n    mode: "click",\n    theme: "auto"\n  })\n<' +
@@ -76,6 +79,16 @@ async function copy(i: number) {
 </script>
 <template>
   <div class="guide stack">
+    <div class="spread wrap">
+      <h2>网页 SDK {{ app.sdk?.version || '1.4.0' }}</h2>
+      <a
+        :href="origin + (app.sdk?.path || '/sdk/1.4.0/powcaptcha.js')"
+        class="link"
+        download="powcaptcha.js"
+      >
+        下载固定版本
+      </a>
+    </div>
     <div class="notice">
       <KeyRound />
       <span>

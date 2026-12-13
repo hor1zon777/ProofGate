@@ -82,6 +82,11 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 	}
 	data := a.challengeData(s, b.binding, id)
 	policy.budgetData(data)
+	if decision.Level == "elevated" {
+		data["interaction"] = "click"
+	} else {
+		data["interaction"] = "auto"
+	}
 	ch, err := altcha.CreateChallenge(altcha.CreateChallengeOptions{
 		Algorithm: profile.name, Cost: profile.cost, MemoryCost: profile.memory, Parallelism: profile.parallel, Counter: &counter, KeyLength: 32, KeyPrefixLength: 12,
 		DeriveKey: profile.derive, Data: data, ExpiresAt: &expiry,

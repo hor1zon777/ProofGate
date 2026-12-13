@@ -18,7 +18,7 @@ Linux amd64 发布包解压后执行 `chmod +x ./bin/powcaptcha`，随后用 `./
 
 ## 业务接入
 
-参考 [接口与 SDK](docs/INTEGRATION.md) 和 [独立业务服务器示例](examples/site.mjs)。示例需要 Node.js 22 或更新版本。正式业务后端可以用任意支持 HTTPS 的语言。
+参考 [接口与 SDK](docs/INTEGRATION.md)、[独立业务服务器示例](examples/site.mjs)、[Vue 组件](examples/PowCaptchaVue.vue)和 [React 组件](examples/PowCaptchaReact.tsx)。示例需要 Node.js 22 或更新版本。正式业务后端可以用任意支持 HTTPS 的语言。
 
 | 位置 | 职责 |
 | --- | --- |

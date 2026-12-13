@@ -115,7 +115,7 @@ func (a *App) auth(r *http.Request) (principal, error) {
 }
 func (a *App) session(w http.ResponseWriter, r *http.Request) (any, error) {
 	p, e := a.auth(r)
-	out := object{"origin": a.Origin, "demo": a.Demo, "user": nil}
+	out := object{"sdk": a.sdkDescriptor(), "origin": a.Origin, "demo": a.Demo, "user": nil}
 	if e == nil {
 		out["user"] = p
 	} else if errors.Is(e, unauth) {

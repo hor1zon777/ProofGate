@@ -17,6 +17,7 @@ const labels: Record<string, string> = {
   'decision.review': '风控复核',
   'site.updated': '更新站点配置',
   'site.created': '创建站点',
+  'site.brand': '更新组件外观',
   'account.activated': '完成账户设置',
   'account.invite': '邀请成员',
   'account.status': '更改账号状态',

@@ -195,7 +195,7 @@ async function savePassword() {
           <button class="icon-btn flat mobile" aria-label="展开侧栏" @click="drawer = true">
             <PanelLeft />
           </button>
-          <span>控制台 {{ VERSION }}</span>
+          <span class="console-version">控制台 {{ VERSION }}</span>
           <ChevronRight />
           <b>{{ current.title }}</b>
         </div>

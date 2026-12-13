@@ -25,10 +25,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Linux build failed" }
 
     # Use an explicit allow-list. Do not package the current data directory.
-    $shared = @('README.md','CHANGELOG.md','DESIGN.md','THIRD_PARTY_NOTICES.txt','docs/INTEGRATION.md','docs/RECOVERY.md','docs/VERIFICATION.md','examples/site.mjs')
-    tar.exe -a -cf .\release\PowCaptcha-windows-amd64.zip Start-PowCaptcha.cmd bin/powcaptcha.exe @shared
+    $shared = @('README.md','CHANGELOG.md','DESIGN.md','THIRD_PARTY_NOTICES.txt','docs/INTEGRATION.md','docs/RECOVERY.md','docs/VERIFICATION.md','examples/site.mjs','examples/PowCaptchaVue.vue','examples/PowCaptchaReact.tsx')
+    tar.exe -a -cf .\release\PowCaptcha-windows-amd64.zip Start-PowCaptcha.cmd bin/powcaptcha.exe web/protocol.ts @shared
     if ($LASTEXITCODE -ne 0) { throw "Windows archive failed" }
-    tar.exe -czf .\release\PowCaptcha-linux-amd64.tar.gz bin/powcaptcha @shared
+    tar.exe -czf .\release\PowCaptcha-linux-amd64.tar.gz bin/powcaptcha web/protocol.ts @shared
     if ($LASTEXITCODE -ne 0) { throw "Linux archive failed" }
     $sources = @('wasm/Cargo.toml','wasm/Cargo.lock','wasm/src','cmd','internal','tests','scripts','go.mod','go.sum','package.json','package-lock.json','.gitignore','.prettierrc.json','Start-PowCaptcha.cmd','web')
     tar.exe -a -cf .\release\PowCaptcha-source.zip --exclude web/dist @sources @shared

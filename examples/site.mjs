@@ -43,7 +43,7 @@ export function example({ origin, service, site, secret }) {
     <form><div id="pow"></div><button disabled>提交表单</button></form><output></output></main>
     <script src="` +
             service +
-            `/powcaptcha.js"></script>
+            `/sdk/1.4.0/powcaptcha.js"></script>
     <script>
      const button=document.querySelector('button'),output=document.querySelector('output')
      const widget=PowCaptcha.render('#pow',{site:'` +
@@ -65,7 +65,8 @@ export function example({ origin, service, site, secret }) {
       if (
         req.method !== 'POST' ||
         req.headers.origin !== origin ||
-        req.headers['content-type'] !== 'application/json'
+        (req.headers['content-type'] !== 'application/json' &&
+          !(req.url === '/submit' && req.headers['content-type'] === 'application/x-www-form-urlencoded'))
       )
         return send(403, { success: false })
       let raw = ''
@@ -75,7 +76,10 @@ export function example({ origin, service, site, secret }) {
       }
       let input
       try {
-        input = JSON.parse(raw)
+        input =
+          req.headers['content-type'] === 'application/x-www-form-urlencoded'
+            ? { token: new URLSearchParams(raw).get('powcaptcha-token') }
+            : JSON.parse(raw)
       } catch {
         return send(400, { success: false })
       }

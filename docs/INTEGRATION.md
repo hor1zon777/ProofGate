@@ -57,7 +57,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
   <div id="captcha"></div>
   <button id="submit" disabled>提交</button>
 </form>
-<script src="https://pow.example.com/powcaptcha.js"></script>
+<script src="https://pow.example.com/sdk/1.4.0/powcaptcha.js"></script>
 <script>
   const submit = document.querySelector('#submit')
   const challenge = PowCaptcha.render('#captcha', {
@@ -77,14 +77,32 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 | 参数或方法 | 含义 |
 | --- | --- |
 | `challenge` | 同源 POST 地址，或接收 AbortSignal 并返回挑战对象的异步函数。需自行附带业务鉴权及 CSRF 信息时使用函数 |
-| `mode` | `click` 或 `auto`，默认点击开始 |
+| `mode` | 默认 `click`。支持 `interactive`、`auto`、`managed`、`invisible`、`button` |
 | `theme` | `light`、`dark` 或 `auto` |
-| `onState` | 接收包含 `phase` 的状态对象。常用阶段为 ready、issuing、working、solving、solved、expired 和 error |
+| `onState` | 接收包含 `phase` 的状态对象。阶段为 ready、issuing、confirm、working、paused、cancelled、solving、solved、expired 和 error |
 | `onSuccess(token)` | 收到短期票据，可继续提交。标准表单也可读取自动生成的隐藏字段 `powcaptcha-token` |
-| `onError(message)`、`onExpire()` | 提示用户重试或转入等效的其他验证途径 |
+| `onError(message,code)`、`onExpire()` | 提示用户重试或转入等效的其他验证途径 |
 | `getToken()`、`execute()`、`cancel()`、`reset()`、`destroy()` | 读取当前票据、触发计算、取消、重置状态、清理实例 |
 
 组件内部使用单个 Web Worker 调用 Web Crypto 或 WASM。桌面活跃计算最多 5 秒，移动端可配置 1 至 5 秒，默认 4 秒。计算过程中可点击取消，页面隐藏时暂停。提交到 `/v1/solutions` 的答案由验证服务检查，成功后返回 `token`、`expires` 和 `ttl`。这一步无需业务密钥。正常集成直接使用 SDK。
+
+### SDK 1.4.0 的交互选项
+
+旧版 `/powcaptcha.js` 仍可用。长期部署建议使用控制台生成的固定版本 URL 及其 `integrity` 和 `crossorigin="anonymous"`。在页面里通过 `PowCaptcha.version` 检查加载的 SDK。固定版本只锁定加载脚本，iframe 内部实现随服务升级。宿主自己保存脚本时设置 `service` 为实际服务的精确来源。
+
+| 模式 | 行为 |
+| --- | --- |
+| `click` / `interactive` | 用户点击验证框时才出题 |
+| `auto` | 页面加载后出题并开始验证，显示验证框 |
+| `managed` | 普通挑战自动开始，服务端判定需要加难时，等待用户点击确认后再开始。点击只影响交互，无法证明真人身份 |
+| `invisible` | 自动执行，隐藏验证框。保留可访问的状态文本及重试入口，业务端应预先告知算力消耗 |
+| `button` | 添加 `trigger: '#submit'` 绑定容器外的按钮。绑定表单提交按钮时，在收到前端票据后重新触发表单提交。普通按钮使用 `onSuccess` 提交。按钮初始状态需允许点击 |
+
+`size: 'compact'` 使用 258 × 60 的紧凑框，默认 330 × 82。`language` 取 `zh-CN`、`en` 或 `auto`。`theme: 'auto'` 跟随系统浅色或深色。站点管理员可在「站点管理 → 外观」设置品牌、图标和主题色。上传的图片在服务端校验并转成 PNG。组件外观公开展示，请勿上传个人数据。
+
+默认 `refresh: 'manual'`。设置 `refresh: 'auto'` 后票据到期时会在可见页面重新申请挑战，按钮模式除外。提交完成或表单目标变化时调用 `reset()` 或 `destroy()`。设置 `onAlternative` 可显示其他验证方式按钮，业务服务器须独立校验替代路径。
+
+参考 [Vue 组件](../examples/PowCaptchaVue.vue) 和 [React 组件](../examples/PowCaptchaReact.tsx)，通过 `site` 属性传入站点标识，接口和业务会话仍由服务器管理。前端仅引入 [TypeScript 类型](../web/protocol.ts)，使用站点 HTML 预先引入脚本。
 
 ### 3. 业务后端核销
 
