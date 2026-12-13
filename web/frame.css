@@ -96,6 +96,7 @@ small {
   font: 600 10px Arial;
   letter-spacing: -0.2px;
 }
+.widget[data-state='working'] .selector,
 .widget:disabled:not([data-state='solved']) .selector {
   border: 3px solid var(--line);
   border-top-color: var(--primary);
@@ -116,6 +117,11 @@ small {
 }
 [data-state='error'] b {
   color: #e46a49;
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget .selector {
+    animation: none !important;
+  }
 }
 @keyframes spin {
   to {

@@ -1,11 +1,13 @@
 export type Challenge = {
   parameters: {
-    data: { site: string; origin: string; action: string; id: string }
+    data: { site: string; origin: string; action: string; id: string; mobileMs?: string; duty?: string }
     salt: string
     nonce: string
     keyPrefix: string
     keyLength: number
     cost: number
+    memoryCost?: number
+    parallelism?: number
     algorithm: string
     expiresAt: number
   }
@@ -16,14 +18,16 @@ export interface Solution {
   derivedKey: string
   time: number
 }
-export type Phase = 'ready' | 'issuing' | 'working' | 'solving' | 'solved' | 'expired' | 'error'
+export type Phase =
+  'ready' | 'issuing' | 'working' | 'paused' | 'cancelled' | 'solving' | 'solved' | 'expired' | 'error'
 export interface Update {
   phase: Phase
+  algorithm?: string
   ms?: number
   message?: string
   id?: string
 }
-export type Widget = { reset(): void; execute(): void; getToken(): string; destroy(): void }
+export type Widget = { reset(): void; cancel(): void; execute(): void; getToken(): string; destroy(): void }
 export type Options = {
   site: string
   service?: string

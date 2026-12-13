@@ -35,9 +35,15 @@ const groups: {
 }[] = [
   {
     title: '计算与时效',
-    help: '采用 PBKDF2 / SHA-256，每次候选计算迭代 2,500 次。',
+    help: '默认使用浏览器原生 PBKDF2。内存型算法需要 WebAssembly 支持，建议先在目标手机上试运行。',
     fields: [
-      ['work', '候选数量上限', 100, 2500, '普通档随机抽取计算目标。加难时最多翻倍，上限 2,500。'],
+      [
+        'work',
+        '计算量',
+        100,
+        2500,
+        '加难时最多翻倍。PBKDF2 直接按此上限出题，Argon2id 除以 4、Scrypt 除以 8 后向上取整。',
+      ],
       ['ttl', '有效期（秒）', 30, 300, '挑战和票据分别计时。到期需要重新验证。'],
     ],
   },
@@ -105,6 +111,14 @@ const comparison = computed(() => {
       y = a ? prev.overrides?.[a] : prev
     if (!x && !y) continue
     const title = (a || '默认') + ' · '
+    for (const k of ['algorithm', 'mobileBudget', 'mobileDuty'] as const) {
+      if (x?.[k] !== y?.[k])
+        rows.push({
+          key: title + { algorithm: '算法', mobileBudget: '移动预算', mobileDuty: '计算占比' }[k],
+          before: String(x?.[k] ?? '默认'),
+          after: String(y?.[k] ?? '默认'),
+        })
+    }
     for (const [k, name] of fields)
       if (x?.[k] !== y?.[k])
         rows.push({ key: title + name, before: String(x?.[k] ?? '继承'), after: String(y?.[k] ?? '继承') })
@@ -259,6 +273,30 @@ function showHistory(record: RecordItem) {
             <p>{{ group.help }}</p>
           </div>
           <div class="form-grid">
+            <label v-if="group === groups[0]" class="field">
+              计算算法
+              <select
+                :value="rules.algorithm || 'pbkdf2'"
+                :disabled="disabled"
+                aria-label="计算算法"
+                @change="
+                  rules.algorithm = ($event.target as HTMLSelectElement).value as Policy['algorithm']
+                "
+              >
+                <option value="pbkdf2">PBKDF2 / SHA-256</option>
+                <option value="argon2id">Argon2id · WASM</option>
+                <option value="scrypt">Scrypt · WASM</option>
+              </select>
+              <small>
+                {{
+                  rules.algorithm === 'argon2id'
+                    ? '2 MiB，1 轮，单线程'
+                    : rules.algorithm === 'scrypt'
+                      ? 'N=1024，r=8，p=1'
+                      : '每次候选计算迭代 2,500 次'
+                }}
+              </small>
+            </label>
             <label v-for="[k, label, min, max, hint] in group.fields" :key="k" class="field">
               {{ scope && override ? label.replace('站点', '动作') : label }}
               <input
@@ -271,6 +309,34 @@ function showHistory(record: RecordItem) {
               />
               <small>{{ hint }}</small>
             </label>
+            <template v-if="group === groups[0]">
+              <label class="field">
+                移动端时限（毫秒）
+                <input
+                  type="number"
+                  :disabled="disabled"
+                  :value="rules.mobileBudget || 4000"
+                  @change="rules.mobileBudget = Number(($event.target as HTMLInputElement).value)"
+                  min="1000"
+                  max="5000"
+                  required
+                />
+                <small>仅累计页面可见时的计算时间。</small>
+              </label>
+              <label class="field">
+                移动端计算占比（%）
+                <input
+                  type="number"
+                  :disabled="disabled"
+                  :value="rules.mobileDuty || 70"
+                  @change="rules.mobileDuty = Number(($event.target as HTMLInputElement).value)"
+                  min="30"
+                  max="100"
+                  required
+                />
+                <small>单线程调度目标，30% 至 100%。</small>
+              </label>
+            </template>
           </div>
         </div>
       </section>

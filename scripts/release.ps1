@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Windows archive failed" }
     tar.exe -czf .\release\PowCaptcha-linux-amd64.tar.gz bin/powcaptcha @shared
     if ($LASTEXITCODE -ne 0) { throw "Linux archive failed" }
-    $sources = @('cmd','internal','tests','scripts','go.mod','go.sum','package.json','package-lock.json','.gitignore','.prettierrc.json','Start-PowCaptcha.cmd','web')
+    $sources = @('wasm/Cargo.toml','wasm/Cargo.lock','wasm/src','cmd','internal','tests','scripts','go.mod','go.sum','package.json','package-lock.json','.gitignore','.prettierrc.json','Start-PowCaptcha.cmd','web')
     tar.exe -a -cf .\release\PowCaptcha-source.zip --exclude web/dist @sources @shared
     if ($LASTEXITCODE -ne 0) { throw "Source archive failed" }
     $hashes = foreach ($item in @('PowCaptcha-windows-amd64.zip','PowCaptcha-linux-amd64.tar.gz','PowCaptcha-source.zip')) {

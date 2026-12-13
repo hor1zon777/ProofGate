@@ -121,6 +121,13 @@ function render(target: HTMLElement | string, options: Options): Widget {
       pending = false
       send('reset')
     },
+    cancel() {
+      generation++
+      controller?.abort()
+      pending = false
+      field.value = ''
+      send('cancel')
+    },
     execute() {
       if (ready) send('execute')
       else pending = true

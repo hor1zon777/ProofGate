@@ -63,6 +63,10 @@ PoW 能让自动化访问付出算力成本，不能证明操作者是真人。�
 
 **恢复影响所有站点。** 先做试恢复，确认快照时间和差异。正式恢复需要备份编号和新的动态口令。详见[备份与故障恢复手册](docs/RECOVERY.md)。
 
+## 可选的内存型 PoW
+
+在风控策略中按站点或动作选择算法。默认 PBKDF2 不需要 WASM。仓库含预编译的 Rust 模块、源码和依赖锁。修改模块时先执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`。通常的前端与 Go 构建不需要安装 Rust。具体参数与设备限制见[计算档位评估](docs/VERIFICATION.md)。
+
 ## 从源码构建
 
 本项目使用 Go 1.26.6、Node.js 24 和锁定的 npm 依赖。构建前端后，Go 通过 embed 把静态资源打进二进制文件。

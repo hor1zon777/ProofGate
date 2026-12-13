@@ -82,9 +82,9 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 | `onState` | 接收包含 `phase` 的状态对象。常用阶段为 ready、issuing、working、solving、solved、expired 和 error |
 | `onSuccess(token)` | 收到短期票据，可继续提交。标准表单也可读取自动生成的隐藏字段 `powcaptcha-token` |
 | `onError(message)`、`onExpire()` | 提示用户重试或转入等效的其他验证途径 |
-| `getToken()`、`execute()`、`reset()`、`destroy()` | 读取当前票据、触发计算、重置状态、清理实例 |
+| `getToken()`、`execute()`、`cancel()`、`reset()`、`destroy()` | 读取当前票据、触发计算、取消、重置状态、清理实例 |
 
-组件内部使用 Web Worker 调用 Web Crypto，最长计算 5 秒。提交到 `/v1/solutions` 的答案由验证服务检查，成功后返回 `token`、`expires` 和 `ttl`。这一步无需业务密钥。正常集成直接使用 SDK。
+组件内部使用单个 Web Worker 调用 Web Crypto 或 WASM。桌面活跃计算最多 5 秒，移动端可配置 1 至 5 秒，默认 4 秒。计算过程中可点击取消，页面隐藏时暂停。提交到 `/v1/solutions` 的答案由验证服务检查，成功后返回 `token`、`expires` 和 `ttl`。这一步无需业务密钥。正常集成直接使用 SDK。
 
 ### 3. 业务后端核销
 

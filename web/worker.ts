@@ -1,33 +1,70 @@
 import type { Challenge } from './protocol'
+type Params = Challenge['parameters']
 const unhex = (s: string) => Uint8Array.from(s.match(/../g) || [], (v) => parseInt(v, 16))
 const hex = (a: Uint8Array) => Array.from(a, (v) => v.toString(16).padStart(2, '0')).join('')
-// ALTCHA v2 CounterModeUint32: the counter is appended to the nonce, big endian.
-self.onmessage = async ({ data }: { data: Challenge['parameters'] }) => {
-  try {
-    const start = performance.now()
-    const salt = unhex(data.salt),
-      nonce = unhex(data.nonce)
+const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms))
+type Kdf = {
+  memory: WebAssembly.Memory
+  io_ptr(): number
+  derive(method: number, n: number, s: number, counter: number): number
+}
+async function makeKdf(p: Params) {
+  const salt = unhex(p.salt),
+    nonce = unhex(p.nonce)
+  if (p.algorithm === 'PBKDF2/SHA-256') {
     const pwd = new Uint8Array(nonce.length + 4)
     pwd.set(nonce)
     const view = new DataView(pwd.buffer)
-    const prefix = unhex(data.keyPrefix)
-    for (let counter = 0; counter < 2500; counter++) {
+    return async (counter: number) => {
       view.setUint32(nonce.length, counter, false)
       const key = await crypto.subtle.importKey('raw', pwd, 'PBKDF2', false, ['deriveBits'])
-      const buf = await crypto.subtle.deriveBits(
-        { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: data.cost },
-        key,
-        256,
+      return new Uint8Array(
+        await crypto.subtle.deriveBits(
+          { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 2500 },
+          key,
+          256,
+        ),
       )
-      const d = new Uint8Array(buf)
+    }
+  }
+  const response = await fetch('/pow-kdf.wasm', { credentials: 'omit' })
+  if (!response.ok) throw new Error('WASM')
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
+  const wasm = instance.exports as unknown as Kdf
+  const offset = wasm.io_ptr()
+  const input = new Uint8Array(wasm.memory.buffer, offset, 128)
+  input.set(nonce)
+  input.set(salt, 64)
+  const method = p.algorithm === 'ARGON2ID' ? 1 : 2
+  return (counter: number) => {
+    if (!wasm.derive(method, nonce.length, salt.length, counter)) throw new Error('KDF')
+    // The first call can grow the linear memory, which invalidates old views.
+    return new Uint8Array(wasm.memory.buffer, offset + 128, 32)
+  }
+}
+self.onmessage = async ({ data }: { data: { params: Params; counter: number; duty: number } }) => {
+  try {
+    const p = data.params,
+      prefix = unhex(p.keyPrefix)
+    const derive = await makeKdf(p)
+    const duty = Math.max(0.3, Math.min(1, data.duty / 100))
+    let since = performance.now()
+    const max = p.algorithm === 'PBKDF2/SHA-256' ? 2500 : p.algorithm === 'ARGON2ID' ? 625 : 313
+    for (let counter = data.counter; counter < max; counter++) {
+      const d = await derive(counter)
       if (prefix.every((v, i) => v === d[i])) {
-        self.postMessage({ counter, derivedKey: hex(d), time: Math.round(performance.now() - start) })
+        self.postMessage({ counter, derivedKey: hex(d) })
         return
       }
-      if (performance.now() - start > 5000) break
+      const active = performance.now() - since
+      if (active >= 12) {
+        self.postMessage({ progress: counter + 1 })
+        if (duty < 1) await sleep(active * (1 / duty - 1))
+        since = performance.now()
+      }
     }
-    self.postMessage({ error: '计算超时，请重试' })
+    self.postMessage({ error: 'unsolved' })
   } catch {
-    self.postMessage({ error: '当前环境不支持安全计算' })
+    self.postMessage({ error: 'unsupported' })
   }
 }

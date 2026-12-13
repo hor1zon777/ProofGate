@@ -37,7 +37,12 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		return nil, busy
 	}
 	id := random(18)
-	expiry := time.Now().Add(time.Duration(s.Policy.forAction(b.Action).TTL) * time.Second)
+	policy := s.Policy.forAction(b.Action)
+	profile := policy.profile()
+	if profile.name == "" {
+		return nil, busy
+	}
+	expiry := time.Now().Add(time.Duration(policy.TTL) * time.Second)
 	var decision riskDecision
 	err := a.db.tx(ctx, func(t *sql.Tx) error {
 		if e := s.current(t); e != nil {
@@ -71,13 +76,15 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 	if decision.Reject != nil {
 		return nil, decision.Reject
 	}
-	counter, err := chooseCounter(decision.Work)
+	counter, err := chooseCounter(profile.steps(decision.Work))
 	if err != nil {
 		return nil, err
 	}
+	data := a.challengeData(s, b.binding, id)
+	policy.budgetData(data)
 	ch, err := altcha.CreateChallenge(altcha.CreateChallengeOptions{
-		Algorithm: algorithm, Cost: iterations, Counter: &counter, KeyLength: 32, KeyPrefixLength: 12,
-		DeriveKey: altcha.DeriveKeyPBKDF2(), Data: a.challengeData(s, b.binding, id), ExpiresAt: &expiry,
+		Algorithm: profile.name, Cost: profile.cost, MemoryCost: profile.memory, Parallelism: profile.parallel, Counter: &counter, KeyLength: 32, KeyPrefixLength: 12,
+		DeriveKey: profile.derive, Data: data, ExpiresAt: &expiry,
 		HMACSignatureSecret: a.signingKey(), HMACKeySignatureSecret: encode(a.key("proof-answer/" + a.epoch)),
 	})
 	if err != nil {
@@ -104,7 +111,7 @@ func (a *App) solutions(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 	p := b.Challenge.Parameters
-	if p.Algorithm != algorithm || p.Cost != iterations || p.KeyLength != 32 || len(p.KeyPrefix) != 24 || len(p.KeySignature) != 64 || len(b.Solution.DerivedKey) != 64 || b.Solution.Counter < 0 || b.Solution.Counter >= 2500 || p.ExpiresAt <= stamp() {
+	if p.KeyLength != 32 || len(p.KeyPrefix) != 24 || len(p.KeySignature) != 64 || len(b.Solution.DerivedKey) != 64 || b.Solution.Counter < 0 || b.Solution.Counter >= 2500 || p.ExpiresAt <= stamp() {
 		return nil, wrongProof
 	}
 	if b.Device != "mobile" && b.Device != "desktop" {
@@ -128,6 +135,10 @@ func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 		return nil, e
 	}
 	action := dataString(p.Data, "action")
+	profile := s.Policy.forAction(action).profile()
+	if !profile.matches(p) || b.Solution.Counter >= profile.steps(2500) {
+		return nil, wrongProof
+	}
 	if !s.Active || s.ID == demoID && !a.Demo || dataString(p.Data, "version") != strconv.Itoa(s.Version) || dataString(p.Data, "revision") != strconv.Itoa(s.KeyRev) {
 		return nil, wrongProof
 	}

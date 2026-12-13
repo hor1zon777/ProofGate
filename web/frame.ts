@@ -13,7 +13,9 @@ const button = root.querySelector('button')!
 const labels: Record<Phase, [string, string]> = {
   ready: ['点击验证', '安全检查 · 工作量证明'],
   issuing: ['正在获取挑战', '请稍候'],
-  working: ['正在验证', '计算将在本机完成'],
+  working: ['正在验证', '在本机计算 · 点击取消'],
+  paused: ['已暂停', '页面可见后继续'],
+  cancelled: ['已取消', '点击重新开始'],
   solving: ['正在校验结果', '即将完成'],
   solved: ['验证通过', '工作量证明已完成'],
   expired: ['验证已过期', '点击重新验证'],
@@ -26,17 +28,26 @@ let phase: Phase = 'ready',
   request: AbortController | undefined
 const send = (kind: string, extra: object = {}) =>
   parent.postMessage({ channel: 'pc/1', kind, ...extra }, target)
-function show(next: Phase, details: { message?: string; ms?: number; id?: string } = {}, token?: string) {
+function show(
+  next: Phase,
+  details: { message?: string; ms?: number; id?: string; algorithm?: string } = {},
+  token?: string,
+) {
   phase = next
   button.dataset.state = next
-  button.disabled = next !== 'ready' && next !== 'error' && next !== 'expired'
+  button.disabled = ['solving', 'solved', 'issuing', 'paused'].includes(next)
   root.querySelector('b')!.textContent = labels[next][0]
   const small = root.querySelector('small')!
   small.textContent = details.message || labels[next][1]
   small.title = small.textContent
   if (target && parent !== window) send('state', { update: { phase, ...details }, token })
 }
+const mobile = matchMedia('(pointer:coarse)').matches
+let job:
+  | { challenge: Challenge; elapsed: number; counter: number; started: number; limit: number; duty: number }
+  | undefined
 function stop() {
+  job = undefined
   generation++
   worker?.terminate()
   worker = undefined
@@ -49,7 +60,7 @@ function error(message: string) {
   show('error', { message })
 }
 function begin() {
-  if (button.disabled) return
+  if (button.disabled || phase === 'working') return
   stop()
   if (!isSecureContext || !crypto.subtle) {
     error('请使用安全连接')
@@ -99,15 +110,28 @@ async function submit(challenge: Challenge, solution: Solution, seq: number) {
     if (seq === generation) error('网络异常，请重试')
   }
 }
+function validProfile(p: Challenge['parameters']) {
+  switch (p.algorithm) {
+    case 'PBKDF2/SHA-256':
+      return p.cost === 2500 && !p.memoryCost && !p.parallelism
+    case 'ARGON2ID':
+      return p.cost === 1 && p.memoryCost === 2048 && p.parallelism === 1
+    case 'SCRYPT':
+      return p.cost === 1024 && p.memoryCost === 8 && p.parallelism === 1
+    default:
+      return false
+  }
+}
 function run(c: Challenge) {
   const p = c?.parameters
   if (
     !p ||
     p.data?.origin !== target ||
     p.data?.site !== site ||
-    p.algorithm !== 'PBKDF2/SHA-256' ||
+    !validProfile(p) ||
     p.keyLength !== 32 ||
-    p.cost !== 2500 ||
+    !/^[a-f0-9]{32}$/.test(p.salt) ||
+    !/^[a-f0-9]{32}$/.test(p.nonce) ||
     !/^[a-f0-9]{24}$/.test(p.keyPrefix) ||
     p.nonce?.length > 128 ||
     p.salt?.length > 128
@@ -116,24 +140,75 @@ function run(c: Challenge) {
     return
   }
   clearTimeout(timer)
-  show('working', { id: p.data.id })
-  const seq = generation
+  const limit = Math.max(1000, Math.min(5000, Number(p.data.mobileMs) || 4000))
+  job = {
+    challenge: c,
+    counter: 0,
+    elapsed: 0,
+    started: 0,
+    limit: mobile ? limit : 5000,
+    duty: mobile ? Number(p.data.duty) || 70 : 100,
+  }
+  resume()
+}
+function resume() {
+  const current = job
+  if (!current) return
+  if (document.hidden) {
+    show('paused')
+    return
+  }
+  if (current.elapsed >= current.limit) {
+    error('计算超时，请重试')
+    return
+  }
+  const c = current.challenge,
+    p = c.parameters
+  current.started = performance.now()
+  show('working', { id: p.data.id, algorithm: p.algorithm })
+  const seq = ++generation
   try {
     worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = ({ data }) => {
       if (seq !== generation) return
       if (data.error) {
-        error(data.error)
+        error('当前环境无法完成验证')
         return
       }
-      void submit(c, data, seq)
+      if (typeof data.progress === 'number') {
+        current.counter = data.progress
+        return
+      }
+      const elapsed = performance.now() - current.started + current.elapsed
+      if (elapsed > current.limit) {
+        error('计算超时，请重试')
+        return
+      }
+      job = undefined
+      void submit(c, { ...data, time: Math.round(elapsed) }, seq)
     }
-    worker.onerror = () => error('当前浏览器无法计算')
-    timer = window.setTimeout(() => error('计算超时，请重试'), 5000)
-    worker.postMessage(p)
+    worker.onerror = () => {
+      if (seq === generation) error('当前浏览器无法计算')
+    }
+    timer = window.setTimeout(() => error('计算超时，请重试'), current.limit - current.elapsed)
+    worker.postMessage({ params: p, counter: current.counter, duty: current.duty })
   } catch {
     error('无法启动计算线程')
   }
+}
+function cancel() {
+  stop()
+  show('cancelled')
+}
+function visibility() {
+  if (!job) return
+  if (document.hidden && phase === 'working') {
+    generation++
+    worker?.terminate()
+    clearTimeout(timer)
+    job.elapsed += performance.now() - job.started
+    show('paused')
+  } else if (!document.hidden && phase === 'paused') resume()
 }
 if (parent !== window && /^https?:\/\/[^/?#]+$/.test(target)) {
   window.addEventListener('message', (e) => {
@@ -145,6 +220,9 @@ if (parent !== window && /^https?:\/\/[^/?#]+$/.test(target)) {
       case 'failure':
         if (phase === 'issuing') error(String(e.data.message).slice(0, 72))
         break
+      case 'cancel':
+        cancel()
+        break
       case 'reset':
         stop()
         show('ready')
@@ -154,7 +232,8 @@ if (parent !== window && /^https?:\/\/[^/?#]+$/.test(target)) {
         break
     }
   })
-  button.onclick = begin
+  button.onclick = () => (phase === 'working' ? cancel() : begin())
+  document.addEventListener('visibilitychange', visibility)
   window.addEventListener('pagehide', stop)
   show('ready')
   send('ready')

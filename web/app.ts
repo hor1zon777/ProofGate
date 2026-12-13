@@ -17,6 +17,9 @@ export interface CustomRule {
   conditions: Condition[]
 }
 export interface Policy {
+  algorithm?: 'pbkdf2' | 'argon2id' | 'scrypt'
+  mobileBudget?: number
+  mobileDuty?: number
   overrides?: Record<string, Policy>
   rules?: CustomRule[]
   work: number

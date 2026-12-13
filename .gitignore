@@ -3,6 +3,7 @@
 /release/
 /artifacts/
 /node_modules/
+/wasm/target/
 /web/dist/
 /playwright-report/
 /test-results/

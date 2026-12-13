@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:wasm": "node scripts/wasm.mjs",
     "typecheck": "vue-tsc -p web/tsconfig.json --noEmit",
     "build": "npm run typecheck && vite build --config web/vite.config.ts && esbuild web/sdk.ts --bundle --format=iife --minify --outfile=web/dist/powcaptcha.js",
     "bundle": "npm run build && go build -trimpath -o bin/ ./cmd/powcaptcha",

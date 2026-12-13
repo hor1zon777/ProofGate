@@ -14,23 +14,26 @@ import (
 const demoID = "local_demo"
 
 type policy struct {
-	Overrides  map[string]policy `json:"overrides,omitempty"`
-	Rules      []rule            `json:"rules,omitempty"`
-	Work       int               `json:"work"`
-	PerIP      int               `json:"perIp"`
-	PerSession int               `json:"perSession"`
-	PerSubject int               `json:"perSubject"`
-	PerMinute  int               `json:"perMinute"`
-	PerDay     int               `json:"perDay"`
-	Boost      int               `json:"boost"`
-	StepUp     int               `json:"stepUp"`
-	Rollout    int               `json:"rollout"`
-	TTL        int               `json:"ttl"`
-	Cooldown   int               `json:"cooldown"`
+	Algorithm    string            `json:"algorithm,omitempty"`
+	MobileBudget int               `json:"mobileBudget,omitempty"`
+	MobileDuty   int               `json:"mobileDuty,omitempty"`
+	Overrides    map[string]policy `json:"overrides,omitempty"`
+	Rules        []rule            `json:"rules,omitempty"`
+	Work         int               `json:"work"`
+	PerIP        int               `json:"perIp"`
+	PerSession   int               `json:"perSession"`
+	PerSubject   int               `json:"perSubject"`
+	PerMinute    int               `json:"perMinute"`
+	PerDay       int               `json:"perDay"`
+	Boost        int               `json:"boost"`
+	StepUp       int               `json:"stepUp"`
+	Rollout      int               `json:"rollout"`
+	TTL          int               `json:"ttl"`
+	Cooldown     int               `json:"cooldown"`
 }
 
 func standard() policy {
-	return policy{Work: 450, PerIP: 45, PerSession: 15, PerSubject: 10, PerMinute: 900, PerDay: 50000, Boost: 50, StepUp: 85, Rollout: 100, TTL: 120}
+	return policy{Algorithm: "pbkdf2", MobileBudget: 4000, MobileDuty: 70, Work: 450, PerIP: 45, PerSession: 15, PerSubject: 10, PerMinute: 900, PerDay: 50000, Boost: 50, StepUp: 85, Rollout: 100, TTL: 120}
 }
 func (p policy) validate() error {
 	if p.Work < 100 || p.Work > 2500 || p.TTL < 30 || p.TTL > 300 || p.Cooldown < 0 || p.Cooldown > 3600 {
@@ -43,6 +46,9 @@ func (p policy) validate() error {
 		if n < 1 || n > 100000000 {
 			return invalid("配额必须为 1 到 100000000 之间的整数")
 		}
+	}
+	if e := p.checkCompute(); e != nil {
+		return e
 	}
 	return p.checkRules()
 }

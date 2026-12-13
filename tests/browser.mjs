@@ -185,6 +185,40 @@ try {
   await page.locator('dialog input').first().fill('192.0.2.10')
   await click('确认封禁')
   await click('解除封禁')
+  await click('策略配置')
+  await page.getByLabel('策略范围', { exact: true }).selectOption('')
+  for (const [method, ver] of [
+    ['argon2id', 4],
+    ['scrypt', 5],
+  ]) {
+    await page.getByLabel('计算算法', { exact: true }).selectOption(method)
+    await click('发布策略')
+    await click('确认发布')
+    await text('v' + ver + ' · 运行中')
+    const guest = await context.newPage()
+    guest.setDefaultTimeout(8000)
+    guest.on('pageerror', (e) => errors.push(e.message))
+    await guest.goto(host)
+    const frame = guest.frameLocator('iframe')
+    const fbutton = frame.getByRole('button')
+    const started = guest.waitForResponse((r) => r.url().endsWith('/captcha/challenge'))
+    // Simulate the page-visibility transition before the challenge reaches its worker.
+    await fbutton.evaluate((el) =>
+      Object.defineProperty(el.ownerDocument, 'hidden', { configurable: true, value: true }),
+    )
+    await fbutton.click()
+    const params = (await (await started).json()).parameters
+    assert.equal(params.algorithm, method.toUpperCase())
+    await frame.getByText('已暂停').waitFor()
+    await fbutton.evaluate((el) => {
+      delete el.ownerDocument.hidden
+      el.ownerDocument.dispatchEvent(new Event('visibilitychange'))
+    })
+    await guest.getByText('提交表单').click()
+    await guest.getByText('服务端复验通过').waitFor()
+    await guest.close()
+  }
+  console.log('PASS Argon2id and Scrypt browser WASM, pause/resume and Go verification')
   await nav('验证日志')
   await page.locator('tbody tr').first().waitFor()
   await snap('logs')

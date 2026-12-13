@@ -52,4 +52,5 @@ for (const name of [
   const { version } = JSON.parse(read(join(dir, 'package.json')))
   include(name + ' ' + version, dir)
 }
+notices.push(read('scripts/rust-notices.txt'))
 writeFileSync('THIRD_PARTY_NOTICES.txt', notices.join('\n\n' + '-'.repeat(72) + '\n\n') + '\n')

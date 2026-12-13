@@ -90,8 +90,15 @@ function update(e: Update) {
       break
     case 'working':
       stage.value = 2
-      timings.value[0] = ms
-      log('200', '已签发挑战  ' + e.id?.slice(0, 10) + '…  ·  PBKDF2 / SHA-256')
+      timings.value[0] ??= ms
+      log('200', '已签发挑战  ' + e.id?.slice(0, 10) + '…  ·  ' + e.algorithm)
+      break
+    case 'paused':
+      log('INFO', '切到后台，计算已暂停')
+      break
+    case 'cancelled':
+      stage.value = 0
+      log('INFO', '计算已取消')
       break
     case 'solving':
       stage.value = 3

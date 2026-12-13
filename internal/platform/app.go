@@ -450,6 +450,8 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 		}
 		ancestors = strings.Join(site.Origins, " ")
 		file = "frame.html"
+	case "/pow-kdf.wasm":
+		w.Header().Set("Content-Type", "application/wasm")
 	case "/powcaptcha.js", "/mark.svg":
 	default:
 		if !strings.HasPrefix(p, "/assets/") || !fs.ValidPath(file) {
@@ -462,6 +464,9 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 	if a.Web == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if strings.HasPrefix(p, "/assets/worker-") && strings.HasSuffix(p, ".js") {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
 	}
 	http.ServeFileFS(w, r, a.Web, file)
 }
