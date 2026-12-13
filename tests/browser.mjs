@@ -83,6 +83,11 @@ try {
   const mobile = () => page.setViewportSize({ width: 390, height: 844 })
   const desktop = () => page.setViewportSize({ width: 1440, height: 960 })
   async function snap(name) {
+    if (page.url().startsWith(origin + '/admin')) {
+      const badge = page.locator('.version-badge')
+      await badge.waitFor({ state: 'visible' })
+      assert.equal(await badge.innerText(), 'v1.5')
+    }
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
@@ -143,6 +148,8 @@ try {
   await snap('dashboard')
   await mobile()
   await snap('dashboard-mobile')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await snap('dashboard-compact')
   await desktop()
   await page.locator('[aria-label="时间范围"]').selectOption('168')
   await click('筛选')

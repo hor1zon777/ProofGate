@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VERSION } from './version'
+import VersionBadge from './VersionBadge.vue'
 import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import {
   Activity,
@@ -218,9 +218,10 @@ async function savePassword() {
           <button class="icon-btn flat mobile" aria-label="展开侧栏" @click="drawer = true">
             <PanelLeft />
           </button>
-          <span class="console-version">控制台 {{ VERSION }}</span>
+          <span class="console-root">控制台</span>
           <ChevronRight />
           <b>{{ current.title }}</b>
+          <VersionBadge />
         </div>
         <div class="row">
           <a

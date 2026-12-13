@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import QrcodeVue from 'qrcode.vue'
+import VersionBadge from './VersionBadge.vue'
 import {
   ArrowRight,
   ArrowLeft,
@@ -145,7 +146,10 @@ async function copyKey() {
           ProofGate
         </div>
         <div class="auth-icon"><LockKeyhole /></div>
-        <h1>{{ invite ? '设置管理员账户' : app.setup ? '初始化控制台' : '登录控制台' }}</h1>
+        <div class="row wrap">
+          <h1>{{ invite ? '设置管理员账户' : app.setup ? '初始化控制台' : '登录控制台' }}</h1>
+          <VersionBadge />
+        </div>
         <div role="alert" v-if="error" class="notice danger">
           <CircleAlert />
           {{ error }}

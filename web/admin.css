@@ -727,9 +727,13 @@ dialog > header {
     font-size: 11px;
   }
 }
-@media (max-width: 410px) {
-  .console .crumb .console-version,
+@media (max-width: 480px) {
+  .console .crumb .console-root,
   .console .crumb > svg {
     display: none;
+  }
+  .topbar,
+  .topbar .row {
+    gap: 5px;
   }
 }
