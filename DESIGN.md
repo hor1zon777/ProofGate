@@ -1,6 +1,6 @@
 # PowCaptcha2 技术选型与风控方案
 
-> 第一版实现与操作方法见 [README](README.md)。此文保留设计和验收目标，实际覆盖范围见 [验证记录](docs/VERIFICATION.md)。当前版本使用 ALTCHA v2 的 Go 实现和 Web Crypto Worker，管理后台使用 Vue 3 与 ECharts。WASM、Argon2id 客户端计算和业务端二次身份核验由后续评估或接入方负责。
+> 本文保留原始选型和验收目标。v1.5 的实现和操作方法见 [README](README.md)、[版本记录](CHANGELOG.md)和[验证记录](docs/VERIFICATION.md)。v1.3 起提供可选 Argon2id 与 Scrypt WebAssembly 模块。业务方继续负责二次身份核验。
 
 **设计目标**　网页可嵌入，以工作量证明（PoW）作为常规验证方式。运营人员能按站点和业务动作调整策略，并从 Dashboard 判断滥用是否减少、正常用户是否受影响。
 

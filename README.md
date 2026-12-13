@@ -1,4 +1,4 @@
-# PowCaptcha
+# PowCaptcha v1.5
 
 自托管的网页工作量证明组件。Go 程序内置网页 SDK、验证服务和中文管理控制台，使用本机 SQLite 保存状态。运行发布包无需另装 Go、Node.js、Redis 或数据库服务。
 
@@ -67,6 +67,13 @@ PoW 能让自动化访问付出算力成本，不能证明操作者是真人。�
 
 在风控策略中按站点或动作选择算法。默认 PBKDF2 不需要 WASM。仓库含预编译的 Rust 模块、源码和依赖锁。修改模块时先执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`。通常的前端与 Go 构建不需要安装 Rust。具体参数与设备限制见[计算档位评估](docs/VERIFICATION.md)。
 
+## 使用监控和分析
+
+- **实时监控** 每 3 秒刷新站点的近 60 秒验证事件，提供暂停开关。平台管理员可查看全站进程资源和接口状态。
+- **分析报告** 可以按站点、动作、时间和策略版本分析转化、决策和规则，按浏览器、系统、设备类别和算法比较耗时、超时和失败。旧记录缺少的属性会显示为未知。
+- **告警中心** 仅平台管理员可访问。每 10 秒采样并计算阈值，支持确认告警和查看恢复历史。告警保存在本机，未接入外部通知。进程停止时需要独立运维监控。
+- 数据与指标的解释以及 v1.0 升级步骤见[验证说明](docs/VERIFICATION.md)和[恢复手册](docs/RECOVERY.md)。
+
 ## 从源码构建
 
 本项目使用 Go 1.26.6、Node.js 24 和锁定的 npm 依赖。构建前端后，Go 通过 embed 把静态资源打进二进制文件。
@@ -80,6 +87,8 @@ npm run test:browser
 ```
 
 `npm run bundle` 生成 `bin/powcaptcha.exe` 或当前平台上的 `bin/powcaptcha`。浏览器测试只使用临时目录、临时账号和随机本地端口。Windows 自动尝试已安装的 Chrome，也可设置 `CHROME_PATH` 或执行 `npx playwright install chromium`。
+
+Windows 开发机可执行 `.\scripts\release.ps1`，在 `release/v1.5/` 生成 Windows、Linux amd64 和源码归档，以及 SHA256SUMS.txt。该脚本使用独立的输出目录，不替换正在运行的旧程序。
 
 - [版本记录](CHANGELOG.md)
 - [设计与实现取舍](DESIGN.md)

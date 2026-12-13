@@ -102,6 +102,7 @@ export const roleGrants: Record<string, string> = {
   plan: '管理计划与保留',
 }
 export const app = reactive<{
+  alertCount: number
   user: User | null
   sites: Site[]
   origin: string
@@ -112,6 +113,7 @@ export const app = reactive<{
   selected: string
   refresh: number
 }>({
+  alertCount: 0,
   user: null,
   sites: [],
   origin: location.origin,
@@ -235,6 +237,14 @@ export async function loadSession() {
     const result = await api<{ sites: Site[] }>('sites')
     app.sites = result.sites
   } else app.sites = []
+  app.alertCount = 0
   app.user = data.user
+  if (data.user?.role === 'owner') {
+    try {
+      app.alertCount = (await api<{ count: number }>('alerts?count=1')).count
+    } catch {
+      /* transient errors retry on refresh */
+    }
+  }
   app.selected = data.user?.site || ''
 }

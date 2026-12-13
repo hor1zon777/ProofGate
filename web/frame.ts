@@ -83,7 +83,27 @@ const mobile = matchMedia('(pointer:coarse)').matches
 let job:
   | { challenge: Challenge; elapsed: number; counter: number; started: number; limit: number; duty: number }
   | undefined
+let measuring: Challenge | undefined
+function recordOutcome(outcome: 'timeout' | 'unsupported' | 'failed' | 'cancelled') {
+  const p = measuring?.parameters
+  measuring = undefined
+  if (!p?.data.measurement) return
+  void fetch('/v1/observations', {
+    method: 'POST',
+    credentials: 'omit',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      id: p.data.id,
+      method: p.algorithm,
+      proof: p.data.measurement,
+      device: mobile ? 'mobile' : 'desktop',
+      outcome,
+    }),
+  }).catch(() => {})
+}
 function stop() {
+  measuring = undefined
   pending = undefined
   job = undefined
   generation++
@@ -94,6 +114,13 @@ function stop() {
   clearTimeout(timer)
 }
 function error(message: string, code = '') {
+  recordOutcome(
+    message.includes('超时')
+      ? 'timeout'
+      : /当前环境|启动计算|当前浏览器/.test(message)
+        ? 'unsupported'
+        : 'failed',
+  )
   if (en)
     message =
       code === 'step_up_required'
@@ -142,6 +169,7 @@ async function submit(challenge: Challenge, solution: Solution, seq: number) {
       return
     }
     clearTimeout(timer)
+    measuring = undefined
     show('solved', { ms: solution.time }, body.token)
     timer = window.setTimeout(
       () => {
@@ -200,6 +228,7 @@ function run(c: Challenge) {
     return
   }
   pending = undefined
+  measuring = c
   const limit = Math.max(1000, Math.min(5000, Number(p.data.mobileMs) || 4000))
   job = {
     challenge: c,
@@ -257,6 +286,7 @@ function resume() {
   }
 }
 function cancel() {
+  recordOutcome('cancelled')
   stop()
   show('cancelled')
 }

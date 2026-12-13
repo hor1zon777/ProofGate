@@ -281,7 +281,10 @@ function resetFilters() {
         <section class="card">
           <div class="card-head">
             <h2>风险与体验</h2>
-            <span class="small muted">客户端上报耗时</span>
+            <a class="link" href="#analysis">
+              查看分析
+              <ChevronRight />
+            </a>
           </div>
           <div class="quality">
             <div>
@@ -301,6 +304,7 @@ function resetFilters() {
             </div>
           </div>
           <div class="devices">
+            <span>所选范围内最近 5,000 条成功计算记录 · 客户端上报</span>
             <div class="spread" v-for="(n, k) in { desktop: '桌面端计算', mobile: '移动端计算' }" :key="k">
               <span>{{ n }}</span>
               <span>
@@ -338,8 +342,14 @@ function resetFilters() {
       </div>
       <section v-if="data.health" class="card health">
         <div class="card-head">
-          <h2>服务运行状况</h2>
-          <span class="small muted">全站 · 近 10 分钟每个接口最多 1,024 个样本</span>
+          <h2>
+            服务运行状况
+            <small class="muted">全站近 10 分钟</small>
+          </h2>
+          <a class="link" href="#monitor">
+            实时监控
+            <ChevronRight />
+          </a>
         </div>
         <div class="health-grid">
           <div v-for="(title, k) in { issue: '挑战签发', solve: '答案验证', verify: '票据核销' }" :key="k">

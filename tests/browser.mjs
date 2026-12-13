@@ -26,7 +26,8 @@ async function port() {
 const address = '127.0.0.1:' + (await port()),
   origin = 'http://' + address
 const program = resolve(
-  process.env.POW_BINARY || 'bin/powcaptcha' + (process.platform === 'win32' ? '.exe' : ''),
+  process.env.POW_BINARY ||
+    'artifacts/browser-bin/powcaptcha' + (process.platform === 'win32' ? '.exe' : ''),
 )
 const child = spawn(program, ['-addr', address, '-data', temp], {
   windowsHide: true,
@@ -288,6 +289,40 @@ try {
   await page.getByText('查看详情').first().click()
   await click('关闭')
   console.log('PASS policy publishing, rollback, ban lifecycle and audit')
+  await nav('实时监控')
+  await text('近一分钟接口请求')
+  await click('暂停刷新')
+  await snap('monitor')
+  await click('继续刷新')
+  await nav('分析报告')
+  await page.locator('.report-card tbody tr').first().waitFor()
+  await click('风险分布')
+  await page.locator('.risk-track').waitFor()
+  await snap('risk')
+  await click('规则效果')
+  await page.getByText('正常占复核').waitFor()
+  await click('设备与计算')
+  await page.getByLabel('设备维度').selectOption('algorithm')
+  await text('SCRYPT')
+  await text('ARGON2ID')
+  await snap('analysis')
+  await mobile()
+  await snap('analysis-mobile')
+  await desktop()
+  await nav('告警中心')
+  await click('告警阈值')
+  await page.getByLabel('每秒请求峰值', { exact: true }).fill('1')
+  await click('保存阈值')
+  const alert = page.locator('.incident').filter({ hasText: '流量峰值' }).first()
+  await alert.getByRole('button', { name: '确认告警' }).click()
+  await alert.getByText('已确认', { exact: true }).waitFor()
+  await snap('alerts')
+  await click('告警阈值')
+  await click('恢复默认值')
+  await click('保存阈值')
+  await click('恢复记录')
+  await text('流量峰值')
+  console.log('PASS monitoring, risk, rule and algorithm reports, alert acknowledgement and recovery')
   await nav('备份与恢复')
   await click('编辑计划')
   await page.locator('dialog select').first().selectOption('12')

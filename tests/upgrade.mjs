@@ -1,0 +1,155 @@
+// Exercise a real previous release entirely in an isolated temporary directory.
+import { chromium } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { randomBytes, createHmac } from 'node:crypto'
+import { mkdtemp, realpath, rm, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { once } from 'node:events'
+import assert from 'node:assert/strict'
+const [previous, next] = process.argv.slice(2)
+if (!previous || !next) throw new Error('node tests/upgrade.mjs <previous-executable> <new-executable>')
+const location = resolve('artifacts', 'upgrade')
+await mkdir(location, { recursive: true })
+const root = await realpath(location)
+const temp = await mkdtemp(join(root, 'fixture-'))
+const port = createServer()
+port.listen(0, '127.0.0.1')
+await once(port, 'listening')
+const addr = '127.0.0.1:' + port.address().port
+const origin = 'http://' + addr
+await new Promise((resolve) => port.close(resolve))
+let server, browser
+async function start(binary) {
+  server = spawn(resolve(binary), ['-addr', addr, '-data', temp], {
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let text = ''
+  return new Promise((done, fail) => {
+    server.on('error', fail)
+    server.on('exit', (code) => fail(new Error('server stopped ' + code)))
+    server.stderr.on('data', (data) => process.stderr.write(data))
+    server.stdout.on('data', (data) => {
+      text += data
+      const match = text.match(/http:\/\/[^\s]+#invite=[\w-]{43}/)
+      if (match) done(match[0])
+      else if (text.includes(origin + '/admin') && !text.includes('#invite=')) done('')
+    })
+  })
+}
+async function stop() {
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const exit = once(server, 'exit')
+    server.kill()
+    await exit
+  }
+}
+function code(secret, offset) {
+  const bits = [...secret]
+    .map((ch) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(ch).toString(2).padStart(5, '0'))
+    .join('')
+  const msg = Buffer.alloc(8)
+  msg.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset))
+  const h = createHmac('sha1', Buffer.from(bits.match(/[01]{8}/g).map((s) => parseInt(s, 2))))
+    .update(msg)
+    .digest()
+  return String((h.readUInt32BE(h.at(-1) & 15) & 0x7fffffff) % 1000000).padStart(6, '0')
+}
+try {
+  const link = await start(previous)
+  assert.ok(link)
+  const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  const executablePath =
+    process.env.CHROME_PATH ||
+    (!existsSync(chromium.executablePath()) && existsSync(chrome) ? chrome : undefined)
+  browser = await chromium.launch({ executablePath })
+  const context = await browser.newContext({ locale: 'zh-CN' })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const get = async (path) => {
+    const resp = await context.request.get(origin + '/api/' + path)
+    assert.equal(resp.status(), 200, path)
+    return resp.json()
+  }
+  const post = async (path, data) => {
+    const resp = await context.request.post(origin + '/api/' + path, {
+      headers: { Origin: origin, 'X-Pow-Request': '1' },
+      data,
+    })
+    assert.equal(resp.status(), 200, path)
+    return resp.json()
+  }
+  const token = link.split('#invite=')[1]
+  const { secret } = await post('enroll', { token })
+  const pwd = randomBytes(24).toString('hex')
+  await post('register', { token, password: pwd, code: code(secret, -1) })
+  await page.goto(origin)
+  await page.getByText('自动验证', { exact: true }).click()
+  await page.getByText('再试一次', { exact: true }).waitFor()
+  const created = await post('sites', {
+    name: 'Legacy integration',
+    origins: ['https://portal.example'],
+    actions: ['login'],
+  })
+  await post('backups', { note: 'previous release' })
+  await page.waitForURL(origin + '/')
+  const until = Date.now() + 10000
+  let list
+  do {
+    list = await get('backups')
+    if (list.job.status === 'success') break
+    await page.waitForTimeout(100)
+  } while (Date.now() < until)
+  assert.equal(list.job.status, 'success')
+  const archive = list.items[0].id
+  await stop()
+  assert.equal(await start(next), '')
+  const sites = await get('sites')
+  assert.ok(sites.sites.some((v) => v.id === created.site.id && v.active))
+  const old = await get('dashboard')
+  assert.equal(old.counts.verified, 1)
+  assert.equal(
+    old.points.reduce((sum, item) => sum + item.issued, 0),
+    1,
+  )
+  await page.reload()
+  await page.getByText('自动验证', { exact: true }).click()
+  await page.getByText('再试一次', { exact: true }).waitFor()
+  const current = await get('dashboard')
+  assert.equal(current.counts.verified, 2)
+  assert.equal(
+    current.points.reduce((sum, item) => sum + item.issued, 0),
+    2,
+  )
+  const preview = await post('backups/' + archive + '/preview', {})
+  assert.equal(preview.instance, list.instance)
+  assert.equal(preview.changes.length, 2)
+  await post('backups/' + archive + '/restore', {
+    preview: preview.preview,
+    expires: preview.expires,
+    confirm: archive,
+    code: code(secret, 0),
+  })
+  const timeout = Date.now() + 20000
+  let state
+  do {
+    state = await get('session')
+    if (!state.maintenance && !state.user) break
+    await page.waitForTimeout(100)
+  } while (Date.now() < timeout)
+  assert.equal(state.user, null)
+  await post('login', { name: 'admin', password: pwd, code: code(secret, 1) })
+  assert.ok((await get('backups')).items.some((i) => i.kind === 'safety'))
+  assert.ok((await get('sites')).sites.some((i) => i.id === created.site.id && i.active))
+  assert.equal((await get('analysis?section=business')).items[0].completed, 1)
+  console.log(
+    'PASS previous release -> new release with existing users, sites and metrics; legacy archive preview, full restore and new login',
+  )
+} finally {
+  await browser?.close()
+  await stop()
+  if ((await realpath(temp)) === temp && temp.startsWith(join(root, 'fixture-')))
+    await rm(temp, { recursive: true, force: true, maxRetries: 3 })
+}

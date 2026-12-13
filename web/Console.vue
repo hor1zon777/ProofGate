@@ -3,6 +3,8 @@ import { VERSION } from './version'
 import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import {
   Activity,
+  Gauge,
+  ChartColumnBig,
   LayoutDashboard,
   Globe2,
   ShieldCheck,
@@ -34,6 +36,9 @@ import Logs from './Logs.vue'
 import UsersView from './Users.vue'
 import Backups from './Backups.vue'
 
+const Monitor = defineAsyncComponent(() => import('./Monitor.vue'))
+const Analysis = defineAsyncComponent(() => import('./Analysis.vue'))
+const Alerts = defineAsyncComponent(() => import('./Alerts.vue'))
 const Overview = defineAsyncComponent(() => import('./Overview.vue'))
 const route = ref(location.hash.slice(1))
 const invitation = ref(new URLSearchParams(location.hash.slice(1)).get('invite') || '')
@@ -53,11 +58,14 @@ const menus = computed(() => {
   const backup = app.user?.role === 'backup'
   return [
     { id: 'dashboard', title: '数据总览', icon: LayoutDashboard, show: !backup, group: '工作区' },
+    { id: 'monitor', title: '实时监控', icon: Gauge, show: !backup },
+    { id: 'analysis', title: '分析报告', icon: ChartColumnBig, show: !backup },
     { id: 'sites', title: '站点管理', icon: Globe2, show: !backup },
     { id: 'policy', title: '风控策略', icon: ShieldCheck, show: !backup },
     { id: 'events', title: '验证日志', icon: Activity, show: !backup },
     { id: 'guide', title: '接入指南', icon: BookOpen, show: !backup },
     { id: 'backups', title: '备份与恢复', icon: HardDrive, show: owner.value || backup, group: '系统管理' },
+    { id: 'alerts', title: '告警中心', icon: BellRing, show: owner.value },
     { id: 'users', title: '成员与权限', icon: Users, show: owner.value },
     { id: 'audit', title: '操作审计', icon: ScrollText, show: owner.value },
   ].filter((n) => n.show)
@@ -95,7 +103,19 @@ onMounted(() => {
   void init()
   window.addEventListener('hashchange', go)
 })
-onBeforeUnmount(() => window.removeEventListener('hashchange', go))
+const poll = window.setInterval(async () => {
+  if (owner.value && !document.hidden && !['backups', 'alerts'].includes(route.value)) {
+    try {
+      app.alertCount = (await api<{ count: number }>('alerts?count=1')).count
+    } catch {
+      /* next refresh retries */
+    }
+  }
+}, 15000)
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', go)
+  clearInterval(poll)
+})
 async function reload() {
   reloading.value = true
   try {
@@ -165,6 +185,9 @@ async function savePassword() {
           <a :href="'#' + m.id" :class="{ selected: current.id === m.id }" @click="drawer = false">
             <component :is="m.icon" />
             {{ m.title }}
+            <span v-if="m.id === 'alerts' && app.alertCount" class="pill danger" style="margin-left: auto">
+              {{ app.alertCount }}
+            </span>
           </a>
         </div>
       </nav>
@@ -200,6 +223,16 @@ async function savePassword() {
           <b>{{ current.title }}</b>
         </div>
         <div class="row">
+          <a
+            v-if="owner"
+            href="#alerts"
+            class="icon-btn flat"
+            :class="{ alarm: app.alertCount }"
+            aria-label="查看告警"
+            :title="app.alertCount + ' 条未确认告警'"
+          >
+            <BellRing />
+          </a>
           <span class="secure-session">
             <LockKeyhole />
             已通过双重认证
@@ -217,6 +250,9 @@ async function savePassword() {
       </header>
       <main class="main" :key="app.refresh">
         <Overview v-if="current.id === 'dashboard'" />
+        <Monitor v-else-if="current.id === 'monitor'" />
+        <Analysis v-else-if="current.id === 'analysis'" />
+        <Alerts v-else-if="current.id === 'alerts'" />
         <Sites v-else-if="current.id === 'sites'" />
         <PolicyView v-else-if="current.id === 'policy'" />
         <Logs

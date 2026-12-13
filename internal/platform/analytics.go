@@ -1,0 +1,242 @@
+package platform
+
+import (
+	"context"
+	"crypto/hmac"
+	"database/sql"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// One final outcome per challenge. Device fields are coarse observations only.
+// Never include them in a trust decision or store the raw User-Agent string.
+const analyticsSchema = `CREATE TABLE IF NOT EXISTS spent_operations(site TEXT NOT NULL, operation TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(site,operation)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS spent_expiry ON spent_operations(expires);
+CREATE TABLE IF NOT EXISTS outcomes(
+ flow TEXT PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE,
+ algorithm TEXT NOT NULL, device TEXT NOT NULL, browser TEXT NOT NULL, platform TEXT NOT NULL, outcome TEXT NOT NULL
+);`
+
+type agentInfo struct{ browser, os string }
+
+func describeAgent(s string) agentInfo {
+	h := strings.ToLower(s)
+	has := func(v string) bool { return strings.Contains(h, v) }
+	a := agentInfo{"Other", "Other"}
+	switch {
+	case has("edg/") || has("edga/") || has("edgios/"):
+		a.browser = "Edge"
+	case has("micromessenger/"):
+		a.browser = "WeChat"
+	case has("firefox/") || has("fxios/"):
+		a.browser = "Firefox"
+	case has("opr/"):
+		a.browser = "Opera"
+	case has("chrome/") || has("crios/"):
+		a.browser = "Chrome"
+	case has("safari/"):
+		a.browser = "Safari"
+	}
+	switch {
+	case has("android"):
+		a.os = "Android"
+	case has("iphone") || has("ipad") || has("ipod"):
+		a.os = "iOS"
+	case has("windows"):
+		a.os = "Windows"
+	case has("cros"):
+		a.os = "ChromeOS"
+	case has("mac os"):
+		a.os = "macOS"
+	case has("linux"):
+		a.os = "Linux"
+	}
+	return a
+}
+func (a *App) measurement(id, method string) string {
+	return encode(keyed(a.key("measurement/"+a.epoch), id+"."+method))
+}
+func (a *App) observeClient(w http.ResponseWriter, r *http.Request) (any, error) {
+	if !a.limiter.allow("measurement:"+clientIP(r), 120, time.Minute) {
+		return nil, limited
+	}
+	var b struct{ ID, Method, Proof, Device, Outcome string }
+	if e := decode(r, &b); e != nil {
+		return nil, e
+	}
+	if !opRE.MatchString(b.ID) || !slices.Contains([]string{"unsupported", "timeout", "cancelled", "failed"}, b.Outcome) || !slices.Contains([]string{"desktop", "mobile"}, b.Device) || !hmac.Equal([]byte(a.measurement(b.ID, b.Method)), []byte(b.Proof)) {
+		return nil, denied
+	}
+	info := describeAgent(r.UserAgent())
+	_, e := a.db.write.ExecContext(r.Context(), `INSERT INTO outcomes(flow,algorithm,device,browser,platform,outcome)
+ SELECT id,?,?,?,?,? FROM flows WHERE id=? AND solved IS NULL AND expires>? ON CONFLICT(flow) DO NOTHING`,
+		b.Method, b.Device, info.browser, info.os, b.Outcome, b.ID, stamp())
+	return object{"ok": true}, e
+}
+func saveSuccess(tx *sql.Tx, id, method, device string, info agentInfo) error {
+	if info.browser == "" {
+		info = describeAgent("")
+	}
+	_, err := tx.Exec(`INSERT INTO outcomes VALUES(?,?,?,?,?,'solved') ON CONFLICT(flow) DO UPDATE SET
+ algorithm=excluded.algorithm,device=excluded.device,browser=excluded.browser,platform=excluded.platform,outcome='solved'`, id, method, device, info.browser, info.os)
+	return err
+}
+
+type histogram map[int]int
+
+func (h histogram) stats() object {
+	n := 0
+	values := make([]int, 0, len(h))
+	for ms, count := range h {
+		n += count
+		values = append(values, ms)
+	}
+	if n == 0 {
+		return object{"n": 0, "p50": nil, "p95": nil}
+	}
+	sort.Ints(values)
+	find := func(percentage int) int {
+		seen := 0
+		for _, ms := range values {
+			seen += h[ms]
+			if seen*100 >= percentage*n {
+				return ms
+			}
+		}
+		return 0
+	}
+	return object{"n": n, "p50": find(50), "p95": find(95)}
+}
+
+type deviceGroup struct {
+	Name        string `json:"name"`
+	Total       int    `json:"total"`
+	Unreported  int    `json:"unreported"`
+	Pending     int    `json:"pending"`
+	Solved      int    `json:"solved"`
+	Failed      int    `json:"failed"`
+	Timeout     int    `json:"timeout"`
+	Cancelled   int    `json:"cancelled"`
+	Unsupported int    `json:"unsupported"`
+	Timing      object `json:"timing"`
+	h           histogram
+}
+
+func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
+	rows, e := a.db.read.QueryContext(ctx, `SELECT coalesce(o.device,f.device,'unknown'),coalesce(o.browser,'Unknown'),coalesce(o.platform,'Unknown'),
+ coalesce(o.algorithm,'Unknown'),coalesce(o.outcome,CASE WHEN f.solved IS NOT NULL THEN 'solved' WHEN f.expires<=unixepoch() THEN 'unknown' ELSE 'pending' END),coalesce(f.solve_ms,0),count(*)
+ FROM (SELECT * FROM flows WHERE `+f.where+`) f LEFT JOIN outcomes o ON o.flow=f.id
+ GROUP BY 1,2,3,4,5,6`, f.args...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	sets := map[string]map[string]*deviceGroup{"device": {}, "browser": {}, "platform": {}, "algorithm": {}, "total": {}}
+	for rows.Next() {
+		var device, browser, os, alg, outcome string
+		var ms, n int
+		if e = rows.Scan(&device, &browser, &os, &alg, &outcome, &ms, &n); e != nil {
+			return nil, e
+		}
+		for category, key := range map[string]string{"device": device, "browser": browser, "platform": os, "algorithm": alg, "total": "all"} {
+			group := sets[category][key]
+			if group == nil {
+				group = &deviceGroup{Name: key, h: histogram{}}
+				sets[category][key] = group
+			}
+			group.Total += n
+			switch outcome {
+			case "solved":
+				group.Solved += n
+				group.h[ms] += n
+			case "cancelled":
+				group.Cancelled += n
+			case "unsupported":
+				group.Unsupported += n
+			case "timeout":
+				group.Timeout += n
+			case "unknown":
+				group.Unreported += n
+			case "pending":
+				group.Pending += n
+			default:
+				group.Failed += n
+			}
+		}
+	}
+	result := map[string][]*deviceGroup{}
+	for category, set := range sets {
+		list := []*deviceGroup{}
+		for _, g := range set {
+			g.Timing = g.h.stats()
+			list = append(list, g)
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Total == list[j].Total {
+				return list[i].Name < list[j].Name
+			}
+			return list[i].Total > list[j].Total
+		})
+		result[category] = list
+	}
+	return result, rows.Err()
+}
+
+func (a *App) analysis(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
+	section := r.URL.Query().Get("section")
+	f, e := makeFilter(r, p, "created")
+	if e != nil {
+		return nil, e
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	if section == "devices" {
+		return a.deviceBreakdown(ctx, f)
+	}
+	var stmt string
+	switch section {
+	case "business":
+		stmt = `SELECT f.site,f.action,count(*) issued,count(solved) solved,count(verified) verified,count(completed) completed,
+  count(CASE WHEN solved IS NULL AND expires<=unixepoch() THEN 1 END) abandoned,
+  count(CASE WHEN verified IS NOT NULL AND coalesce(nullif(d.review,''),f.verdict)='legitimate' THEN 1 END) normal,
+  count(CASE WHEN verified IS NOT NULL AND coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END) abuse,
+  count(CASE WHEN outcome='timeout' THEN 1 END) timeout
+  FROM (SELECT * FROM flows WHERE ` + f.where + `) f LEFT JOIN decisions d ON d.id=f.id LEFT JOIN outcomes o ON o.flow=f.id
+  GROUP BY f.site,f.action ORDER BY issued DESC LIMIT 500`
+	case "risk", "rules":
+		f.where = strings.Replace(f.where, "created", "at", 1)
+		key := "d.effect"
+		if section == "rules" {
+			key = "d.rule"
+		}
+		stmt = `SELECT ` + key + ` AS name,d.effect,count(*) total,count(f.verified) verified,count(f.completed) completed,
+   count(CASE WHEN coalesce(nullif(d.review,''),f.verdict)='legitimate' THEN 1 END) normal,
+   count(CASE WHEN coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END) abuse
+   FROM (SELECT * FROM decisions WHERE ` + f.where + `) d LEFT JOIN flows f ON f.id=d.id
+   GROUP BY 1,2 ORDER BY total DESC LIMIT 500`
+	default:
+		return nil, invalid("分析维度无效")
+	}
+	rows, e := a.db.read.QueryContext(ctx, stmt, f.args...)
+	if e != nil {
+		return nil, e
+	}
+	items, e := rowJSON(rows)
+	if e != nil {
+		return nil, e
+	}
+	result := object{"items": items}
+	if section == "rules" {
+		rows, e = a.db.read.QueryContext(ctx, `SELECT j.value AS name,count(*) AS total FROM
+   (SELECT observations FROM decisions WHERE `+f.where+` AND observations!='[]') d, json_each(d.observations) j
+   GROUP BY j.value ORDER BY total DESC LIMIT 100`, f.args...)
+		if e != nil {
+			return nil, e
+		}
+		result["observed"], e = rowJSON(rows)
+	}
+	return result, e
+}

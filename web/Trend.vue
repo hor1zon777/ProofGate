@@ -48,11 +48,13 @@ function draw() {
           hideOverlap: true,
           interval: Math.max(1, Math.ceil(axis.length / (chart.getWidth() < 450 ? 4 : 7)) - 1),
           formatter: (t: string) =>
-            props.hours === 24
-              ? t.slice(6, 11)
-              : props.hours === 168
-                ? t.slice(0, 8) + '时'
-                : t.slice(0, 5),
+            props.hours === 0
+              ? t.slice(-8)
+              : props.hours === 24
+                ? t.slice(6, 11)
+                : props.hours === 168
+                  ? t.slice(0, 8) + '时'
+                  : t.slice(0, 5),
         },
       },
       yAxis: {
@@ -114,7 +116,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="card trend">
     <div class="card-head">
-      <h2>验证趋势</h2>
+      <h2>{{ hours === 0 ? '每秒验证事件' : '验证趋势' }}</h2>
       <div class="row legend">
         <button
           v-for="l in lines"

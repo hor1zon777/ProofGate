@@ -61,7 +61,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 			return event(t, s, b.Action, id, "denied", d.Rule, d.Level, 0, "")
 		}
 		res, e := t.Exec(`INSERT INTO flows(id,site,action,origin,operation,version,key_rev,risk,reason,tags,created,expires)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(site,operation) DO NOTHING`, id, s.ID, b.Action, b.Origin, b.Operation, s.Version, s.KeyRev, d.Level, d.Rule, asJSON(d.Tags), stamp(), expiry.Unix())
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM spent_operations WHERE site=? AND operation=? AND expires>unixepoch()) ON CONFLICT(site,operation) DO NOTHING`, id, s.ID, b.Action, b.Origin, b.Operation, s.Version, s.KeyRev, d.Level, d.Rule, asJSON(d.Tags), stamp(), expiry.Unix(), s.ID, b.Operation)
 		if e != nil {
 			return e
 		}
@@ -82,6 +82,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 	}
 	data := a.challengeData(s, b.binding, id)
 	policy.budgetData(data)
+	data["measurement"] = a.measurement(id, profile.name)
 	if decision.Level == "elevated" {
 		data["interaction"] = "click"
 	} else {
@@ -99,6 +100,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 }
 
 type proofBody struct {
+	agent     agentInfo
 	Challenge altcha.Challenge `json:"challenge"`
 	Solution  altcha.Solution  `json:"solution"`
 	Device    string           `json:"device"`
@@ -112,6 +114,7 @@ func (a *App) solutions(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
+	b.agent = describeAgent(r.UserAgent())
 	return a.solve(r.Context(), b)
 }
 func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
@@ -165,6 +168,9 @@ func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 			return event(t, s, action, id, "denied", "spent_proof", "blocked", 0, "")
 		}
 		if e != nil {
+			return e
+		}
+		if e = saveSuccess(t, id, p.Algorithm, b.Device, b.agent); e != nil {
 			return e
 		}
 		return event(t, s, action, id, "solved", rule, risk, ms, b.Device)

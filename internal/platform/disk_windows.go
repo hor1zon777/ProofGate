@@ -1,6 +1,9 @@
 package platform
 
-import "golang.org/x/sys/windows"
+import (
+	"golang.org/x/sys/windows"
+	"time"
+)
 
 // os.Mkdir(0700) alone does not restrict inherited Windows permissions.
 // Only apply this ACL to a new private directory created by this program.
@@ -28,4 +31,10 @@ func diskFree(directory string) (uint64, error) {
 	var n uint64
 	e = windows.GetDiskFreeSpaceEx(p, &n, nil, nil)
 	return n, e
+}
+func processCPU() (time.Duration, error) {
+	var created, done, kernel, user windows.Filetime
+	e := windows.GetProcessTimes(windows.CurrentProcess(), &created, &done, &kernel, &user)
+	ticks := func(t windows.Filetime) uint64 { return uint64(t.HighDateTime)<<32 | uint64(t.LowDateTime) }
+	return time.Duration(ticks(kernel)+ticks(user)) * 100, e
 }

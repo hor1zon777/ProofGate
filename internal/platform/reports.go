@@ -133,9 +133,9 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, p principal) (an
 	f.where = strings.Replace(f.where, "hour", "created", 1)
 	var issued, solved, verified, completed, abandoned, reviewed, abuse, elevated int
 	e = a.db.read.QueryRowContext(ctx, `SELECT count(*),count(solved),count(verified),count(completed),
- count(CASE WHEN expires<=? AND solved IS NULL THEN 1 END),count(NULLIF(verdict,'')),
- count(CASE WHEN verdict='abuse' THEN 1 END),count(CASE WHEN risk='elevated' THEN 1 END)
- FROM flows WHERE `+f.where, append([]any{stamp()}, f.args...)...).Scan(&issued, &solved, &verified, &completed, &abandoned, &reviewed, &abuse, &elevated)
+ count(CASE WHEN expires<=? AND solved IS NULL THEN 1 END),count(CASE WHEN verified IS NOT NULL THEN coalesce(nullif(d.review,''),nullif(f.verdict,'')) END),
+ count(CASE WHEN verified IS NOT NULL AND coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END),count(CASE WHEN risk='elevated' THEN 1 END)
+ FROM (SELECT * FROM flows WHERE `+f.where+`) f LEFT JOIN decisions d ON d.id=f.id`, append([]any{stamp()}, f.args...)...).Scan(&issued, &solved, &verified, &completed, &abandoned, &reviewed, &abuse, &elevated)
 	if e != nil {
 		return nil, e
 	}

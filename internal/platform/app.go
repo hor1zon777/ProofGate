@@ -44,6 +44,7 @@ type App struct {
 	jobs            jobState
 	maintenanceInfo maintenanceStatus
 	health          healthWindow
+	healthState     monitorState
 	journalMu       sync.Mutex
 	stop            context.CancelFunc
 	workers         sync.WaitGroup
@@ -196,6 +197,22 @@ func (a *App) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stop = cancel
 	a.workers.Go(func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			a.mu.RLock()
+			if !a.maintaining.Load() {
+				report(a.evaluate(ctx))
+			}
+			a.mu.RUnlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+	a.workers.Go(func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
 		for {
@@ -324,6 +341,12 @@ func (a *App) Handler() http.Handler {
 	api("POST /v1/solutions", a.solutions)
 	api("POST /v1/siteverify", a.siteVerify)
 	api("POST /v1/feedback", a.feedback)
+	api("POST /v1/observations", a.observeClient)
+	admin("GET /api/analysis", a.analysis)
+	admin("GET /api/monitor", a.monitor)
+	admin("GET /api/alerts", a.alerts)
+	admin("POST /api/alerts/config", a.configureAlerts)
+	admin("POST /api/alerts/{id}/ack", a.acknowledge)
 	if a.Demo {
 		api("POST /demo/challenge", a.demoChallenge)
 		api("POST /demo/submit", a.demoSubmit)

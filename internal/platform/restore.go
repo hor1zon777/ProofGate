@@ -122,7 +122,11 @@ func prepareCandidate(db *database, current string) error {
     UPDATE sites SET active=0,secret_hash='',key_rev=key_rev+1;`)
 			return e
 		}
-		_, e := t.Exec(`DELETE FROM main.users;
+		_, e := t.Exec(`DELETE FROM main.incidents;
+    INSERT INTO main.incidents SELECT * FROM live.incidents;
+    DELETE FROM main.meta WHERE name='alert-policy';
+    INSERT INTO main.meta SELECT * FROM live.meta WHERE name='alert-policy';
+    DELETE FROM main.users;
     INSERT INTO main.users SELECT * FROM live.users;
     DELETE FROM main.buckets;
     INSERT INTO main.buckets SELECT * FROM live.buckets;
@@ -139,8 +143,15 @@ func prepareCandidate(db *database, current string) error {
 		if e != nil {
 			return e
 		}
-		// Do not reissue an operation which has already completed since the snapshot.
-		_, e = t.Exec(`INSERT OR IGNORE INTO main.flows SELECT * FROM live.flows WHERE verified IS NOT NULL AND site IN (SELECT id FROM main.sites)`)
+		// Keep only the deduplication keys for work performed after the
+		// snapshot. Copying complete live flows would corrupt restored analytics.
+		_, e = t.Exec(`INSERT OR IGNORE INTO main.spent_operations
+    SELECT site,operation,expires FROM live.spent_operations WHERE expires>unixepoch();
+    INSERT OR IGNORE INTO main.spent_operations
+    SELECT l.site,l.operation,l.created+2592000 FROM live.flows l
+    WHERE l.verified IS NOT NULL AND l.created+2592000>unixepoch()
+     AND l.site IN (SELECT id FROM main.sites)
+     AND NOT EXISTS (SELECT 1 FROM main.flows f WHERE f.site=l.site AND f.operation=l.operation);`)
 		return e
 	})
 }

@@ -19,8 +19,9 @@ type apiSample struct {
 	dbBusy bool
 }
 type healthWindow struct {
-	mu     sync.Mutex
-	series map[string]*latencySeries
+	mu      sync.Mutex
+	series  map[string]*latencySeries
+	seconds [60]requestSecond
 }
 type latencySeries struct {
 	next   int
@@ -52,6 +53,21 @@ func (h *healthWindow) track(path string, start time.Time, e error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	second := &h.seconds[point.at%60]
+	if second.at != point.at {
+		*second = requestSecond{at: point.at}
+	}
+	second.hits++
+	if point.code >= 500 {
+		second.errors++
+	} else if point.code >= 400 {
+		second.denied++
+	} else {
+		second.success++
+	}
+	if point.dbBusy {
+		second.busy++
+	}
 	if h.series == nil {
 		h.series = map[string]*latencySeries{}
 	}
