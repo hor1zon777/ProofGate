@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 const random = () => randomBytes(24).toString('base64url')
 export function example({ origin, service, site, secret }) {
   const sessions = new Map()
-  if (!site || !secret) throw new Error('Provide POW_SITE and POW_SECRET in the server environment')
+  if (!site || !secret) throw new Error('Provide PROOFGATE_SITE and PROOFGATE_SECRET in the server environment')
   if (!/^[a-zA-Z0-9_-]+$/.test(site) || new URL(service).origin !== service)
     throw new Error('Invalid configuration')
   const action = 'contact'
@@ -34,7 +34,7 @@ export function example({ origin, service, site, secret }) {
         res.writeHead(200, { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store' })
         return res.end(
           `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">
-    <title>PowCaptcha · 独立站点示例</title><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>ProofGate · 独立站点示例</title><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{font:15px system-ui;background:#f4f7fc;color:#17274a;margin:0;padding:14vh 16px}
     main{width:330px;max-width:100%;margin:auto}h1{font-size:24px}p{color:#637289}
     button{width:100%;border:0;background:#315af1;color:white;padding:12px;border-radius:7px;margin:16px auto;font:inherit}
@@ -43,17 +43,17 @@ export function example({ origin, service, site, secret }) {
     <form><div id="pow"></div><button disabled>提交表单</button></form><output></output></main>
     <script src="` +
             service +
-            `/sdk/1.4.1/powcaptcha.js"></script>
+            `/sdk/1.4.1/proofgate.js"></script>
     <script>
      const button=document.querySelector('button'),output=document.querySelector('output')
-     const widget=PowCaptcha.render('#pow',{site:'` +
+     const widget=ProofGate.render('#pow',{site:'` +
             site +
             `',challenge:'/captcha/challenge',
       onSuccess(){button.disabled=false},onExpire(){button.disabled=true},onError(message){output.textContent=message}})
      document.querySelector('form').onsubmit=async ev=>{
       ev.preventDefault();button.disabled=true
       try{
-       const token=new FormData(ev.target).get('powcaptcha-token')
+       const token=new FormData(ev.target).get('proofgate-token')
        const r=await fetch('/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})})
        const result=await r.json()
        output.textContent=r.ok&&result.success?'服务端复验通过':'验证失败，请重试'
@@ -78,7 +78,7 @@ export function example({ origin, service, site, secret }) {
       try {
         input =
           req.headers['content-type'] === 'application/x-www-form-urlencoded'
-            ? { token: new URLSearchParams(raw).get('powcaptcha-token') }
+            ? { token: new URLSearchParams(raw).get('proofgate-token') }
             : JSON.parse(raw)
       } catch {
         return send(400, { success: false })
@@ -135,9 +135,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const origin = 'http://127.0.0.1:' + port
   const server = example({
     origin,
-    service: process.env.POW_ORIGIN || 'http://127.0.0.1:8787',
-    site: process.env.POW_SITE,
-    secret: process.env.POW_SECRET,
+    service: process.env.PROOFGATE_ORIGIN || process.env.POW_ORIGIN || 'http://127.0.0.1:8787',
+    site: process.env.PROOFGATE_SITE || process.env.POW_SITE,
+    secret: process.env.PROOFGATE_SECRET || process.env.POW_SECRET,
   })
   server.listen(port, '127.0.0.1', () => console.log(origin))
 }

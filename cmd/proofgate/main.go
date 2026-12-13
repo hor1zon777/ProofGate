@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"powcaptcha/internal/platform"
-	"powcaptcha/web"
+	"proofgate/internal/platform"
+	"proofgate/web"
 )
 
 func main() {
@@ -83,7 +83,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("PowCaptcha  |  " + app.Origin)
+	fmt.Println("ProofGate  |  " + app.Origin)
 	if link != "" && *setupFile {
 		path, err := app.SaveSetup(link)
 		if err != nil {

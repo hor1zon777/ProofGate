@@ -1,4 +1,4 @@
-module powcaptcha
+module proofgate
 
 go 1.26.6
 

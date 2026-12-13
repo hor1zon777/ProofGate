@@ -1,4 +1,4 @@
-# PowCaptcha 版本记录
+# ProofGate 版本记录
 
 ## v1.2 · 动作策略与历史模拟
 

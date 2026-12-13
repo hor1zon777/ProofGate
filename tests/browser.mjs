@@ -27,7 +27,7 @@ const address = '127.0.0.1:' + (await port()),
   origin = 'http://' + address
 const program = resolve(
   process.env.POW_BINARY ||
-    'artifacts/browser-bin/powcaptcha' + (process.platform === 'win32' ? '.exe' : ''),
+    'artifacts/browser-bin/proofgate' + (process.platform === 'win32' ? '.exe' : ''),
 )
 const child = spawn(program, ['-addr', address, '-data', temp], {
   windowsHide: true,
@@ -91,6 +91,9 @@ try {
   await page.goto(origin)
   const widget = page.frameLocator('iframe').getByRole('button')
   await widget.waitFor()
+  assert.ok((await page.title()).includes('ProofGate'))
+  await page.frameLocator('iframe').getByText('ProofGate', { exact: true }).waitFor()
+  assert.equal(await page.locator('input[name="proofgate-token"]').count(), 1)
   await snap('demo')
   await mobile()
   await snap('demo-mobile')
@@ -162,7 +165,7 @@ try {
     .filter({ hasText: '业务接入示例' })
     .getByRole('button', { name: '外观' })
     .click()
-  await page.getByPlaceholder('PowCaptcha').fill('Test Brand')
+  await page.getByPlaceholder('ProofGate').fill('Test Brand')
   await page.getByRole('button', { name: /紧凑型/ }).click()
   assert.equal((await page.locator('dialog .preview').boundingBox()).height, 60)
   await snap('appearance-compact')
@@ -189,13 +192,13 @@ try {
   await customer.locator('iframe[width="258"][height="60"]').waitFor()
   await customer.frameLocator('iframe').getByText('Test Brand').waitFor({ state: 'attached' })
   assert.equal((await customer.frameLocator('iframe').getByRole('button').boundingBox()).height, 60)
-  assert.equal(await customer.evaluate(() => window.PowCaptcha.version), '1.4.1')
+  assert.equal(await customer.evaluate(() => window.ProofGate.version), '1.4.1')
   await customer.frameLocator('iframe').getByRole('button').click()
   await customer.getByText('提交表单').click()
   await customer.getByText('服务端复验通过').waitFor()
   await customer.evaluate(
     (site) =>
-      window.PowCaptcha.render('#pow', { site, challenge: '/captcha/challenge', size: 'normal' }) && true,
+      window.ProofGate.render('#pow', { site, challenge: '/captcha/challenge', size: 'normal' }) && true,
     id,
   )
   await customer.frameLocator('iframe').getByText('Test Brand').waitFor()

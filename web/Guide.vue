@@ -33,15 +33,15 @@ Content-Type: application/json
   },
   {
     title: '在网页中嵌入组件',
-    text: '将容器放入业务表单。通过后，表单会自动带上名为 powcaptcha-token 的隐藏字段。可将 mode 改为 auto，在组件加载后自动开始计算。',
+    text: '将容器放入业务表单。通过后，表单会自动带上名为 proofgate-token 的隐藏字段。可将 mode 改为 auto，在组件加载后自动开始计算。',
     code:
       '<div id="pow"></div>\n<script src="' +
       props.origin +
-      (app.sdk?.path || '/sdk/1.4.1/powcaptcha.js') +
+      (app.sdk?.path || '/sdk/1.4.1/proofgate.js') +
       '"' +
       (app.sdk?.integrity ? ' integrity="' + app.sdk.integrity + '" crossorigin="anonymous"' : '') +
       '><' +
-      '/script>\n<script>\n  PowCaptcha.render("#pow", {\n    site: "' +
+      '/script>\n<script>\n  ProofGate.render("#pow", {\n    site: "' +
       (props.site?.id || '你的 Site Key') +
       '",\n    challenge: "/captcha/challenge",\n    mode: "click",\n    theme: "auto"\n  })\n<' +
       '/script>',
@@ -59,7 +59,7 @@ Content-Type: application/json
           origin: props.site?.origins[0] || 'https://app.example.com',
           action: props.site?.actions[0] || 'login',
           operation: '<服务端保存的操作 ID>',
-          token: '<表单中的 powcaptcha-token>',
+          token: '<表单中的 proofgate-token>',
         },
         null,
         2,
@@ -82,9 +82,9 @@ async function copy(i: number) {
     <div class="spread wrap">
       <h2>网页 SDK {{ app.sdk?.version || '1.4.1' }}</h2>
       <a
-        :href="origin + (app.sdk?.path || '/sdk/1.4.1/powcaptcha.js')"
+        :href="origin + (app.sdk?.path || '/sdk/1.4.1/proofgate.js')"
         class="link"
-        download="powcaptcha.js"
+        download="proofgate.js"
       >
         下载固定版本
       </a>

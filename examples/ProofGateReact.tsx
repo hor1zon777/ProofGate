@@ -2,16 +2,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Widget } from '../web/protocol'
 
-// Load /sdk/1.4.1/powcaptcha.js before mounting. The business server must
-// verify the submitted powcaptcha-token before executing the protected action.
-export function PowCaptchaForm({ site }: { site: string }) {
+// Load /sdk/1.4.1/proofgate.js before mounting. The business server must
+// verify the submitted proofgate-token before executing the protected action.
+export function ProofGateForm({ site }: { site: string }) {
   const container = useRef<HTMLDivElement>(null)
   const [ready, setReady] = useState(false)
   const [message, setMessage] = useState('')
   useEffect(() => {
     setReady(false)
     setMessage('')
-    const widget: Widget = window.PowCaptcha.render(container.current!, {
+    const widget: Widget = window.ProofGate.render(container.current!, {
       site,
       mode: 'managed',
       challenge: '/captcha/challenge',

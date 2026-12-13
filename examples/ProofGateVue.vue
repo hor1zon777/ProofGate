@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Widget } from '../web/protocol'
 
-// In the host HTML load /sdk/1.4.1/powcaptcha.js before mounting.
+// In the host HTML load /sdk/1.4.1/proofgate.js before mounting.
 const props = defineProps<{ site: string }>()
 const container = ref<HTMLElement>()
 const ready = ref(false),
@@ -13,7 +13,7 @@ function mount() {
   ready.value = false
   message.value = ''
   if (!container.value) return
-  widget = window.PowCaptcha.render(container.value, {
+  widget = window.ProofGate.render(container.value, {
     site: props.site,
     mode: 'managed',
     challenge: '/captcha/challenge',

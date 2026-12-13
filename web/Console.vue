@@ -175,7 +175,7 @@ async function savePassword() {
       <div class="side-brand spread">
         <a class="brand" href="#dashboard">
           <img src="/mark.svg" alt="" />
-          PowCaptcha
+          ProofGate
         </a>
         <button class="mobile icon-btn flat" @click="drawer = false" aria-label="关闭"><X /></button>
       </div>
@@ -266,7 +266,7 @@ async function savePassword() {
           <div class="page-head">
             <div>
               <h1>接入指南</h1>
-              <p>在业务网页中引入 PowCaptcha</p>
+              <p>在业务网页中引入 ProofGate</p>
             </div>
             <select v-model="app.selected" aria-label="选择站点">
               <option value="">通用示例</option>

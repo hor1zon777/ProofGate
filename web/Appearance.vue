@@ -76,7 +76,7 @@ async function submit() {
           </div>
           <div class="icon">
             <img :src="value.logo || '/mark.svg'" alt="" />
-            <span>{{ value.brand || 'PowCaptcha' }}</span>
+            <span>{{ value.brand || 'ProofGate' }}</span>
           </div>
         </div>
       </div>
@@ -99,7 +99,7 @@ async function submit() {
       </div>
       <label class="field">
         品牌名称
-        <input v-model="value.brand" maxlength="18" placeholder="PowCaptcha" />
+        <input v-model="value.brand" maxlength="18" placeholder="ProofGate" />
       </label>
       <label class="field">
         主题色（焦点与计算进度）

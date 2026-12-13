@@ -4,7 +4,7 @@ const scriptOrigin = new URL((document.currentScript as HTMLScriptElement).src).
 const mounted = new WeakMap<Element, Widget>()
 function render(target: HTMLElement | string, options: Options): Widget {
   const root = typeof target === 'string' ? document.querySelector<HTMLElement>(target) : target
-  if (!root || !/^[a-zA-Z0-9_-]{1,80}$/.test(options.site)) throw new Error('PowCaptcha: 站点或容器无效')
+  if (!root || !/^[a-zA-Z0-9_-]{1,80}$/.test(options.site)) throw new Error('ProofGate: 站点或容器无效')
   const service = options.service ?? scriptOrigin
   const address = new URL(service)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(address.hostname)
@@ -12,7 +12,7 @@ function render(target: HTMLElement | string, options: Options): Widget {
     service !== address.origin ||
     !(address.protocol === 'https:' || (loopback && address.protocol === 'http:'))
   ) {
-    throw new Error('PowCaptcha: 服务来源无效')
+    throw new Error('ProofGate: 服务来源无效')
   }
   const mode = options.mode || 'click'
   const trigger =
@@ -22,7 +22,7 @@ function render(target: HTMLElement | string, options: Options): Widget {
         : options.trigger
       : null
   if (mode === 'button' && (!(trigger instanceof HTMLButtonElement) || root.contains(trigger)))
-    throw new Error('PowCaptcha: 请指定容器之外的验证按钮')
+    throw new Error('ProofGate: 请指定容器之外的验证按钮')
   const button = trigger instanceof HTMLButtonElement ? trigger : null
   const form = button?.type === 'submit' ? button.form : null
   const en =
@@ -38,14 +38,14 @@ function render(target: HTMLElement | string, options: Options): Widget {
   src.searchParams.set('mode', mode)
   src.searchParams.set('size', options.size || 'site')
   frame.src = src.href
-  frame.title = en ? 'PowCaptcha verification' : 'PowCaptcha 安全验证'
+  frame.title = en ? 'ProofGate verification' : 'ProofGate 安全验证'
   frame.referrerPolicy = 'no-referrer'
   frame.width = options.size === 'compact' ? '258' : '330'
   frame.height = options.size === 'compact' ? '60' : '82'
   frame.style.cssText = 'display:block;border:0;max-width:100%;background:transparent;color-scheme:normal'
   const field = document.createElement('input')
   field.type = 'hidden'
-  field.name = 'powcaptcha-token'
+  field.name = 'proofgate-token'
   const status = document.createElement('span'),
     renew = document.createElement('button'),
     alternative = document.createElement('button')
@@ -268,4 +268,4 @@ function render(target: HTMLElement | string, options: Options): Widget {
   mounted.set(root, widget)
   return widget
 }
-window.PowCaptcha = { render, version: '1.4.1' }
+window.ProofGate = { render, version: '1.4.1' }

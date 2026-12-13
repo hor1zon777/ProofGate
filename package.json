@@ -1,14 +1,14 @@
 {
-  "name": "powcaptcha",
+  "name": "proofgate",
   "private": true,
   "type": "module",
   "scripts": {
     "build:wasm": "node scripts/wasm.mjs",
     "typecheck": "vue-tsc -p web/tsconfig.json --noEmit",
-    "build": "npm run typecheck && vite build --config web/vite.config.ts && esbuild web/sdk.ts --bundle --format=iife --minify --outfile=web/dist/powcaptcha.js",
-    "bundle": "npm run build && go build -trimpath -o bin/ ./cmd/powcaptcha",
+    "build": "npm run typecheck && vite build --config web/vite.config.ts && esbuild web/sdk.ts --bundle --format=iife --minify --outfile=web/dist/proofgate.js",
+    "bundle": "npm run build && go build -trimpath -o bin/ ./cmd/proofgate",
     "test": "go test ./...",
-    "test:browser": "npm run build && go build -trimpath -o artifacts/browser-bin/ ./cmd/powcaptcha && node tests/browser.mjs",
+    "test:browser": "npm run build && go build -trimpath -o artifacts/browser-bin/ ./cmd/proofgate && node tests/browser.mjs",
     "format": "prettier --write \"web/*.{ts,vue,css,html}\" \"examples/*.{mjs,vue,tsx}\" \"tests/*.{mjs,ts}\" package.json web/tsconfig.json"
   },
   "devDependencies": {

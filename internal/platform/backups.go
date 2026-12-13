@@ -497,7 +497,7 @@ func (a *App) backupAction(w http.ResponseWriter, r *http.Request, p principal) 
 		}
 		defer f.Close()
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", `attachment; filename="powcaptcha-`+id+`.pcbk"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="proofgate-`+id+`.pcbk"`)
 		http.ServeContent(w, r, filepath.Base(file), time.Time{}, f)
 		return nil, nil
 	case "delete":

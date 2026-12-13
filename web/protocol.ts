@@ -65,6 +65,6 @@ export type Options = {
 }
 declare global {
   interface Window {
-    PowCaptcha: { version: string; render: (target: HTMLElement | string, options: Options) => Widget }
+    ProofGate: { version: string; render: (target: HTMLElement | string, options: Options) => Widget }
   }
 }

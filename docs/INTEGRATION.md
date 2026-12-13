@@ -2,13 +2,13 @@
 
 ## 先跑通一个独立站点
 
-启动 PowCaptcha 后，在控制台新建站点，允许来源填 `http://127.0.0.1:9090`，业务动作填 `contact`。保存仅显示一次的两项配置。在另外的终端进入项目根目录，使用下面的命令运行本地示例。请在临时终端中提供开发站点密钥。
+启动 ProofGate 后，在控制台新建站点，允许来源填 `http://127.0.0.1:9090`，业务动作填 `contact`。保存仅显示一次的两项配置。在另外的终端进入项目根目录，使用下面的命令运行本地示例。请在临时终端中提供开发站点密钥。
 
 ```powershell
-$env:POW_SITE = Read-Host "Site Key"
+$env:PROOFGATE_SITE = Read-Host "Site Key"
 $secret = Read-Host "Secret Key" -AsSecureString
-$env:POW_SECRET = [System.Net.NetworkCredential]::new('', $secret).Password
-try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
+$env:PROOFGATE_SECRET = [System.Net.NetworkCredential]::new('', $secret).Password
+try { node .\examples\site.mjs } finally { Remove-Item Env:\PROOFGATE_SECRET }
 ```
 
 访问 [http://127.0.0.1:9090](http://127.0.0.1:9090)。网页来自 9090 端口，组件来自 8787 端口。示例通过独立的业务服务器申请挑战、核销票据和回传业务完成事件，不会发送短信、写入账号或联系外部服务。示例仅用于本地演示，业务会话使用有上限的进程内存。生产接入应使用业务系统已有的会话和持久化操作记录。
@@ -19,6 +19,10 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 2. 添加自定义规则，指定全部或任一条件成立。列表从上到下按顺序执行，第一条命中的执行规则生效，其上方仅观察规则记录命中。内置的追加验证不会被降级成加难。缺少业务对象的请求不匹配该对象的专用条件。
 3. 点击「历史模拟」在已记录的信号上回放规则。调整灰度生效比例后检查新旧处置差异。没有复核标签时不能推断误判率。模拟不包含 v1.2 之前没有记录信号的请求。
 4. 「决策复核」可按挑战 ID 查询和标记正常、滥用。人工结论独立保留，并在分析中优先于业务回传。提交新版本会使本网站未完成的验证失效。删除业务动作时也会移除该动作的独立策略。
+
+## 从旧名称迁移
+
+旧脚本 `/powcaptcha.js` 和固定版本 1.4.0、1.4.1 继续提供原始文件，已接入的网页无需立即更改。迁移时请同步更新脚本地址、完整性值、调用名和业务端读取的表单字段。新脚本使用 `ProofGate.render`，隐藏字段为 `proofgate-token`。站点密钥、业务接口路径和票据校验方式保持不变。
 
 ## 接口约定
 
@@ -57,10 +61,10 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
   <div id="captcha"></div>
   <button id="submit" disabled>提交</button>
 </form>
-<script src="https://pow.example.com/sdk/1.4.1/powcaptcha.js"></script>
+<script src="https://proofgate.example.com/sdk/1.4.1/proofgate.js"></script>
 <script>
   const submit = document.querySelector('#submit')
-  const challenge = PowCaptcha.render('#captcha', {
+  const challenge = ProofGate.render('#captcha', {
     site: 'pc_REPLACE_WITH_SITE_KEY',
     challenge: '/captcha/challenge',
     mode: 'click',
@@ -80,7 +84,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 | `mode` | 默认 `click`。支持 `interactive`、`auto`、`managed`、`invisible`、`button` |
 | `theme` | `light`、`dark` 或 `auto` |
 | `onState` | 接收包含 `phase` 的状态对象。阶段为 ready、issuing、confirm、working、paused、cancelled、solving、solved、expired 和 error |
-| `onSuccess(token)` | 收到短期票据，可继续提交。标准表单也可读取自动生成的隐藏字段 `powcaptcha-token` |
+| `onSuccess(token)` | 收到短期票据，可继续提交。标准表单也可读取自动生成的隐藏字段 `proofgate-token` |
 | `onError(message,code)`、`onExpire()` | 提示用户重试或转入等效的其他验证途径 |
 | `getToken()`、`execute()`、`cancel()`、`reset()`、`destroy()` | 读取当前票据、触发计算、取消、重置状态、清理实例 |
 
@@ -88,7 +92,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 
 ### SDK 1.4.1 的交互选项
 
-旧版 `/powcaptcha.js` 仍可用。长期部署建议使用控制台生成的固定版本 URL 及其 `integrity` 和 `crossorigin="anonymous"`。在页面里通过 `PowCaptcha.version` 检查加载的 SDK。固定版本只锁定加载脚本，iframe 内部实现随服务升级。宿主自己保存脚本时设置 `service` 为实际服务的精确来源。
+非固定版本的脚本地址为 `/proofgate.js`。长期部署建议使用控制台生成的固定版本 URL 及其 `integrity` 和 `crossorigin="anonymous"`。在页面里通过 `ProofGate.version` 检查加载的 SDK。固定版本只锁定加载脚本，iframe 内部实现随服务升级。宿主自己保存脚本时设置 `service` 为实际服务的精确来源。
 
 | 模式 | 行为 |
 | --- | --- |
@@ -104,7 +108,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 
 默认 `refresh: 'manual'`。设置 `refresh: 'auto'` 后票据到期时会在可见页面重新申请挑战，按钮模式除外。提交完成或表单目标变化时调用 `reset()` 或 `destroy()`。设置 `onAlternative` 可显示其他验证方式按钮，业务服务器须独立校验替代路径。
 
-参考 [Vue 组件](../examples/PowCaptchaVue.vue) 和 [React 组件](../examples/PowCaptchaReact.tsx)，通过 `site` 属性传入站点标识，接口和业务会话仍由服务器管理。前端仅引入 [TypeScript 类型](../web/protocol.ts)，使用站点 HTML 预先引入脚本。
+参考 [Vue 组件](../examples/ProofGateVue.vue) 和 [React 组件](../examples/ProofGateReact.tsx)，通过 `site` 属性传入站点标识，接口和业务会话仍由服务器管理。前端仅引入 [TypeScript 类型](../web/protocol.ts)，使用站点 HTML 预先引入脚本。
 
 ### 3. 业务后端核销
 
@@ -116,7 +120,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
   "origin": "https://app.example.com",
   "action": "login",
   "operation": "m2mStg6uAe8uTaRN2W20d5fo",
-  "token": "<powcaptcha-token>"
+  "token": "<proofgate-token>"
 }
 ```
 

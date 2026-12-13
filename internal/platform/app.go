@@ -478,11 +478,16 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 		file = "frame.html"
 	case "/pow-kdf.wasm":
 		w.Header().Set("Content-Type", "application/wasm")
-	case "/sdk/1.4.0/powcaptcha.js":
+	// Keep previously published scripts byte-identical for pinned integrity hashes.
+	case "/powcaptcha.js", "/sdk/1.4.0/powcaptcha.js", "/sdk/1.4.1/powcaptcha.js":
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Cache-Control", "public,max-age=31536000,immutable")
-	case sdkRoute, "/powcaptcha.js":
-		file = "powcaptcha.js"
+		if p == "/powcaptcha.js" {
+			file = "sdk/1.4.1/powcaptcha.js"
+		} else {
+			w.Header().Set("Cache-Control", "public,max-age=31536000,immutable")
+		}
+	case sdkRoute, "/proofgate.js":
+		file = "proofgate.js"
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if p == sdkRoute {
 			w.Header().Set("Cache-Control", "public,max-age=31536000,immutable")
@@ -547,8 +552,8 @@ func (a *App) SaveSetup(link string) (string, error) {
 	if !strings.HasPrefix(link, a.AdminOrigin+"/admin#invite=") {
 		return "", errors.New("invalid setup URL")
 	}
-	content := "PowCaptcha / Administrator setup (valid for 30 minutes)\r\n\r\n" + link + "\r\n"
-	if old, e := os.ReadFile(path); e == nil && !strings.HasPrefix(string(old), "PowCaptcha / Administrator setup (valid for 30 minutes)") {
+	content := "ProofGate / Administrator setup (valid for 30 minutes)\r\n\r\n" + link + "\r\n"
+	if old, e := os.ReadFile(path); e == nil && !strings.HasPrefix(string(old), "ProofGate / Administrator setup (valid for 30 minutes)") && !strings.HasPrefix(string(old), "PowCaptcha / Administrator setup (valid for 30 minutes)") {
 		return "", errors.New("SETUP.txt already exists")
 	}
 	if e := atomicFile(path, []byte(content)); e != nil {

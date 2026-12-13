@@ -12,7 +12,7 @@ import (
 
 func TestAppearanceAndPinnedSDK(t *testing.T) {
 	a := testApp(t)
-	a.Web = fstest.MapFS{"powcaptcha.js": {Data: []byte("window.PowCaptcha={}")}}
+	a.Web = fstest.MapFS{"proofgate.js": {Data: []byte("window.ProofGate={}")}}
 	owner := owner(t, a)
 	var img bytes.Buffer
 	must(t, png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 32, 32))))
@@ -35,7 +35,7 @@ func TestAppearanceAndPinnedSDK(t *testing.T) {
 		t.Fatal("remote logo accepted")
 	}
 	w := request(a, "GET", sdkRoute, nil, "", nil)
-	if w.Code != 200 || w.Body.String() != "window.PowCaptcha={}" || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+	if w.Code != 200 || w.Body.String() != "window.ProofGate={}" || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Fatal("versioned sdk missing")
 	}
 	if !strings.HasPrefix(a.sdkDescriptor()["integrity"].(string), "sha384-") {

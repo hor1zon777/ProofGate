@@ -40,6 +40,8 @@ func keyed(key []byte, text string) []byte {
 	h.Write([]byte(text))
 	return h.Sum(nil)
 }
+// This is a persistent cryptographic domain, not a display name. Changing it
+// would invalidate existing databases, TOTP enrollments and backup archives.
 func (a *App) key(purpose string) []byte { return keyed(a.master, "PowCaptcha/1/"+purpose) }
 func gcm(key []byte) (cipher.AEAD, error) {
 	b, err := aes.NewCipher(key)

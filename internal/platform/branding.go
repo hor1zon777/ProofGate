@@ -17,12 +17,12 @@ import (
 )
 
 const sdkVersion = "1.4.1"
-const sdkRoute = "/sdk/" + sdkVersion + "/powcaptcha.js"
+const sdkRoute = "/sdk/" + sdkVersion + "/proofgate.js"
 
 func (a *App) sdkDescriptor() object {
 	out := object{"version": sdkVersion, "path": sdkRoute}
 	if a.Web != nil {
-		if body, e := fs.ReadFile(a.Web, "powcaptcha.js"); e == nil {
+		if body, e := fs.ReadFile(a.Web, "proofgate.js"); e == nil {
 			sum := sha512.Sum384(body)
 			out["integrity"] = "sha384-" + base64.StdEncoding.EncodeToString(sum[:])
 		}

@@ -69,7 +69,7 @@ function init() {
   complete.value = checking.value = tokenReady.value = false
   timings.value = [null, null, null, null]
   if (!host.value || guide.value) return
-  widget = window.PowCaptcha.render(host.value, {
+  widget = window.ProofGate.render(host.value, {
     site: 'local_demo',
     challenge: '/demo/challenge',
     mode: mode.value,
@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
       <div class="row">
         <a href="#" class="brand">
           <img src="/mark.svg" alt="" />
-          PowCaptcha
+          ProofGate
         </a>
         <nav>
           <a href="#" :class="{ selected: !guide }">在线演示</a>
@@ -403,7 +403,7 @@ onBeforeUnmount(() => {
       </section>
       <div class="demo-bottom spread">
         <span>
-          PowCaptcha
+          ProofGate
           <span class="version">{{ VERSION }}</span>
         </span>
         <a class="row" href="#guide">

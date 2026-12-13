@@ -1,4 +1,4 @@
-# PowCaptcha2 技术选型与风控方案
+# ProofGate 技术选型与风控方案
 
 > 本文保留原始选型和验收目标。v1.5 的实现和操作方法见 [README](README.md)、[版本记录](CHANGELOG.md)和[验证记录](docs/VERIFICATION.md)。v1.3 起提供可选 Argon2id 与 Scrypt WebAssembly 模块。业务方继续负责二次身份核验。
 

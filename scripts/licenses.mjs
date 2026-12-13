@@ -18,7 +18,7 @@ const modules = go(
   '-deps',
   '-f',
   '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}',
-  './cmd/powcaptcha',
+  './cmd/proofgate',
 )
 for (const line of [...new Set(modules.split(/\r?\n/))].sort()) {
   const [name, version, dir] = line.split('|')

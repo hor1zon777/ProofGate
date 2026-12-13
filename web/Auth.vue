@@ -68,7 +68,7 @@ async function copyKey() {
     <div class="login-art">
       <div class="brand">
         <img src="/mark.svg" alt="" />
-        PowCaptcha
+        ProofGate
       </div>
       <div class="art-inner">
         <svg viewBox="0 0 560 410" fill="none" aria-hidden="true">
@@ -131,7 +131,7 @@ async function copyKey() {
       </div>
       <span class="art-status">
         <span class="dot"></span>
-        PowCaptcha &nbsp; / &nbsp; Console
+        ProofGate &nbsp; / &nbsp; Console
       </span>
     </div>
     <div class="login-side">
@@ -142,7 +142,7 @@ async function copyKey() {
       <div class="login-box">
         <div class="brand">
           <img src="/mark.svg" alt="" />
-          PowCaptcha
+          ProofGate
         </div>
         <div class="auth-icon"><LockKeyhole /></div>
         <h1>{{ invite ? '设置管理员账户' : app.setup ? '初始化控制台' : '登录控制台' }}</h1>
@@ -161,7 +161,7 @@ async function copyKey() {
             <p>
               1.
               {{
-                app.setupFile ? '打开服务数据目录中的 SETUP.txt 文件。' : '打开运行 PowCaptcha 的终端窗口。'
+                app.setupFile ? '打开服务数据目录中的 SETUP.txt 文件。' : '打开运行 ProofGate 的终端窗口。'
               }}
             </p>
             <p>2. 打开一次性管理员初始化链接。链接有效期为 30 分钟。</p>

@@ -209,7 +209,7 @@ async function submit() {
       await api('backups/import', upload.value)
       result = '已导入并校验备份'
     } else if (action === 'export') {
-      const filename = 'powcaptcha-' + id + '.pcbk'
+      const filename = 'proofgate-' + id + '.pcbk'
       const save = (
         window as Window & {
           showSaveFilePicker?: (o: { suggestedName: string }) => Promise<FileSystemFileHandle>

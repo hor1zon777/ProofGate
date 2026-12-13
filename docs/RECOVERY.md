@@ -4,7 +4,7 @@
 
 1. 在旧版本中生成并校验新备份，保存库外主密钥和启动配置，记下旧服务实际数据目录的绝对路径。若尚未绑定管理员，先确认可以访问本机的初始设置文件。
 2. 把 v1.5 发布包解压到独立目录。先用临时目录演练升级。到切换窗口时停止旧服务，保留一份停止写入后的完整目录副本。
-3. 在新目录执行 `.\bin\powcaptcha.exe -data "D:\PowData" -setup-file`，把示例目录换成原数据目录，并带上原有的域名、代理、外部主密钥等参数。不要在普通升级中传入 `-recover-owner`。程序会补建统计、风控、告警与设备结果表。现有账号、站点和密钥继续生效。
+3. 在新目录执行 `.\bin\proofgate.exe -data "D:\ProofGateData" -setup-file`，把示例目录换成原数据目录，并带上原有的域名、代理、外部主密钥等参数。不要在普通升级中传入 `-recover-owner`。程序会补建统计、风控、告警与设备结果表。现有账号、站点和密钥继续生效。
 4. 核对原有站点、小时统计和备份列表，完成一次测试验证。若需要回退，停止新实例并使用切换前完整目录副本与旧二进制。不要用旧程序直接写入已升级的数据库。
 
 ## 先确认备份边界
@@ -53,8 +53,8 @@
 在受控主机上准备可执行文件、加密包和原始主密钥，选择一个**尚不存在**的新数据目录。操作不会写入旧数据库目录。命令中的路径需要替换成自己的实际路径。
 
 ```powershell
-.\bin\powcaptcha.exe -restore D:\Recovery\snapshot.pcbk -master-key E:\Secrets\master.key -data D:\RestoredPow
-.\bin\powcaptcha.exe -data D:\RestoredPow -recover-owner -setup-file -demo off
+.\bin\proofgate.exe -restore D:\Recovery\snapshot.pcbk -master-key E:\Secrets\master.key -data D:\RestoredProofGate
+.\bin\proofgate.exe -data D:\RestoredProofGate -recover-owner -setup-file -demo off
 ```
 
 离线恢复会把原始主密钥写入新数据目录的 `master.key`。按新主机的权限要求保管。离线副本无法得知快照之后的账号变化，因此旧管理员、站点和原接入密钥均被停用。使用新目录的 `SETUP.txt` 建立新管理员，核对授权及风控状态，逐站轮换密钥、更新业务配置后再启用。**后续启动去掉 `-recover-owner`**，否则会再次停用账户。业务端在切换前应核对最新消费记录和预算，避免因旧配额重复执行业务。

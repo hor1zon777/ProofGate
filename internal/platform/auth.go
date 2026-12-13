@@ -193,7 +193,7 @@ func (a *App) enroll(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, invalid("邀请链接已过期或已使用")
 	}
 	secret := a.inviteOTP(b.Token)
-	uri := "otpauth://totp/PowCaptcha:" + url.PathEscape(name) + "?secret=" + secret + "&issuer=PowCaptcha&digits=6&period=30"
+	uri := "otpauth://totp/ProofGate:" + url.PathEscape(name) + "?secret=" + secret + "&issuer=ProofGate&digits=6&period=30"
 	return object{"name": name, "role": role, "uri": uri, "secret": secret}, nil
 }
 
