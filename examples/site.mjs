@@ -1,0 +1,139 @@
+// Node.js 22+ | A separate business server. Secrets stay on this server.
+import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
+
+const random = () => randomBytes(24).toString('base64url')
+export function example({ origin, service, site, secret }) {
+  const sessions = new Map()
+  if (!site || !secret) throw new Error('Provide POW_SITE and POW_SECRET in the server environment')
+  if (!/^[a-zA-Z0-9_-]+$/.test(site) || new URL(service).origin !== service)
+    throw new Error('Invalid configuration')
+  const action = 'contact'
+  async function call(route, data) {
+    const response = await fetch(service + '/v1/' + route, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ site, ...data }),
+      signal: AbortSignal.timeout(5000),
+      redirect: 'error',
+    })
+    return { status: response.status, body: await response.json() }
+  }
+  return createServer(async (req, res) => {
+    const send = (status, payload) => {
+      res.writeHead(status, {
+        'content-type': 'application/json;charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      res.end(JSON.stringify(payload))
+    }
+    try {
+      if (req.headers.host !== new URL(origin).host) return send(400, { success: false })
+      if (req.method === 'GET' && req.url === '/') {
+        res.writeHead(200, { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store' })
+        return res.end(
+          `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">
+    <title>PowCaptcha · 独立站点示例</title><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body{font:15px system-ui;background:#f4f7fc;color:#17274a;margin:0;padding:14vh 16px}
+    main{width:330px;max-width:100%;margin:auto}h1{font-size:24px}p{color:#637289}
+    button{width:100%;border:0;background:#315af1;color:white;padding:12px;border-radius:7px;margin:16px auto;font:inherit}
+    button:disabled{opacity:.5}output{color:#147c67}</style></head>
+    <body><main><h1>站点接入示例</h1><p>此页面由独立的业务服务器提供。</p>
+    <form><div id="pow"></div><button disabled>提交表单</button></form><output></output></main>
+    <script src="` +
+            service +
+            `/powcaptcha.js"></script>
+    <script>
+     const button=document.querySelector('button'),output=document.querySelector('output')
+     const widget=PowCaptcha.render('#pow',{site:'` +
+            site +
+            `',challenge:'/captcha/challenge',
+      onSuccess(){button.disabled=false},onExpire(){button.disabled=true},onError(message){output.textContent=message}})
+     document.querySelector('form').onsubmit=async ev=>{
+      ev.preventDefault();button.disabled=true
+      try{
+       const token=new FormData(ev.target).get('powcaptcha-token')
+       const r=await fetch('/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})})
+       const result=await r.json()
+       output.textContent=r.ok&&result.success?'服务端复验通过':'验证失败，请重试'
+      }catch{output.textContent='网络异常，请重试'}finally{widget.reset()}
+     }
+    </script></body></html>`,
+        )
+      }
+      if (
+        req.method !== 'POST' ||
+        req.headers.origin !== origin ||
+        req.headers['content-type'] !== 'application/json'
+      )
+        return send(403, { success: false })
+      let raw = ''
+      for await (const chunk of req) {
+        raw += chunk
+        if (raw.length > 4096) return send(413, { success: false })
+      }
+      let input
+      try {
+        input = JSON.parse(raw)
+      } catch {
+        return send(400, { success: false })
+      }
+      const cookie = req.headers.cookie?.match(/(?:^|; *)pc_example=([\w-]{32})(?:;|$)/)?.[1]
+      const now = Date.now()
+      for (const [id, row] of sessions) if (row.expires <= now) sessions.delete(id)
+      if (req.url === '/captcha/challenge') {
+        if (sessions.size >= 5000) return send(503, { success: false })
+        const session = cookie && sessions.has(cookie) ? cookie : random(),
+          operation = random()
+        const result = await call('challenges', {
+          origin,
+          action,
+          operation,
+          remoteIp: req.socket.remoteAddress,
+          session,
+        })
+        if (result.status === 200) {
+          sessions.set(session, { operation, expires: now + 10 * 60 * 1000 })
+          res.setHeader(
+            'Set-Cookie',
+            'pc_example=' + session + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=600',
+          )
+        }
+        return send(result.status, result.body)
+      }
+      if (req.url === '/submit') {
+        const row = sessions.get(cookie)
+        if (!row || typeof input.token !== 'string') return send(403, { success: false })
+        const { operation } = row
+        const { status, body } = await call('siteverify', { origin, action, operation, token: input.token })
+        if (
+          status !== 200 ||
+          !body.success ||
+          body.operation !== operation ||
+          body.site !== site ||
+          body.action !== action ||
+          body.origin !== origin
+        )
+          return send(403, { success: false })
+        // A real application still checks authorization, quotas and business idempotency here.
+        await call('feedback', { operation, event: random(), kind: 'completed' }).catch(() => {})
+        return send(200, { success: true })
+      }
+      send(404, { success: false })
+    } catch {
+      send(503, { success: false, message: '验证服务暂不可用' })
+    }
+  })
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.env.PORT || 9090)
+  const origin = 'http://127.0.0.1:' + port
+  const server = example({
+    origin,
+    service: process.env.POW_ORIGIN || 'http://127.0.0.1:8787',
+    site: process.env.POW_SITE,
+    secret: process.env.POW_SECRET,
+  })
+  server.listen(port, '127.0.0.1', () => console.log(origin))
+}

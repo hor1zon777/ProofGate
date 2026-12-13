@@ -1,0 +1,14 @@
+/data/
+/bin/
+/release/
+/artifacts/
+/node_modules/
+/web/dist/
+/playwright-report/
+/test-results/
+*.sqlite*
+*.pcbk
+*.key
+.env*
+*.exe
+*.log

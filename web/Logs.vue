@@ -1,0 +1,216 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ScrollText, ChevronLeft, ChevronRight, LoaderCircle } from '@lucide/vue'
+import { api, app, stages, siteLabel, time, owner, errorText, type Entry } from './app'
+import EventTable from './EventTable.vue'
+import Modal from './Modal.vue'
+const props = defineProps<{ audit: boolean }>()
+interface AuditEntry {
+  id: number
+  at: number
+  actor: string
+  site: string
+  action: string
+  detail: string
+}
+const labels: Record<string, string> = {
+  'site.updated': '更新站点配置',
+  'site.created': '创建站点',
+  'account.activated': '完成账户设置',
+  'account.invite': '邀请成员',
+  'account.status': '更改账号状态',
+  'account.cancel': '撤回邀请',
+  'key.rotated': '轮换密钥',
+  'key.revoked': '撤销密钥',
+  'ban.add': '添加封禁',
+  'ban.removed': '解除封禁',
+  'password.changed': '修改密码',
+  'login.success': '登录成功',
+  'login.denied': '登录被拒',
+  'owner.recovery': '管理员恢复',
+  'backup.manual': '手动备份',
+  'backup.schedule': '调整备份计划',
+  'backup.auto': '自动备份',
+  'backup.delete': '删除备份',
+  'backup.pin': '调整保留状态',
+  'backup.import': '导入备份',
+  'backup.export': '导出备份',
+  'backup.check': '校验备份',
+  'backup.restore': '正式恢复',
+  'backup.preview': '试恢复',
+  'backup.replicate': '复制备份',
+}
+const hours = ref(24),
+  stage = ref(''),
+  action = ref(''),
+  cursors = ref<number[]>([]),
+  error = ref(''),
+  loading = ref(false)
+const actions = computed(() =>
+  Array.from(
+    new Set(app.sites.filter((s) => !app.selected || s.id === app.selected).flatMap((s) => s.actions)),
+  ),
+)
+const events = ref<Entry[]>([]),
+  records = ref<AuditEntry[]>([]),
+  detail = ref<AuditEntry>()
+const count = computed(() => (props.audit ? records.value.length : events.value.length))
+let seq = 0
+async function load() {
+  const n = ++seq
+  const q = new URLSearchParams({
+    site: app.selected,
+    hours: String(hours.value),
+    stage: stage.value,
+    action: action.value,
+    before: String(cursors.value.at(-1) || ''),
+  })
+  loading.value = true
+  error.value = ''
+  try {
+    if (props.audit) {
+      const rows = await api<AuditEntry[]>('audit?' + q)
+      if (seq === n) records.value = rows
+    } else {
+      const rows = await api<Entry[]>('events?' + q)
+      if (seq === n) events.value = rows
+    }
+  } catch (e) {
+    if (seq === n) error.value = errorText(e)
+  } finally {
+    if (seq === n) loading.value = false
+  }
+}
+function page(next: boolean) {
+  if (next) {
+    const last = (props.audit ? records.value : events.value).at(-1)
+    if (!last) return
+    cursors.value.push(last.id)
+  } else cursors.value.pop()
+  void load()
+}
+watch(
+  () => app.selected,
+  () => (action.value = ''),
+)
+watch([hours, stage, action, () => app.selected], () => {
+  cursors.value = []
+  void load()
+})
+onMounted(load)
+function resetFilters() {
+  hours.value = 24
+  stage.value = action.value = ''
+  app.selected = app.user?.site || ''
+  cursors.value = []
+  void load()
+}
+</script>
+<template>
+  <div class="page-head">
+    <div>
+      <h1>{{ audit ? '操作审计' : '验证日志' }}</h1>
+      <p>
+        {{
+          audit
+            ? '追踪管理账户登录、配置变更与敏感操作。'
+            : '查看最近 30 天的签发、计算、复验和业务反馈事件。'
+        }}
+      </p>
+    </div>
+  </div>
+  <section class="card">
+    <div class="card-head">
+      <div class="tools">
+        <select v-model="app.selected" aria-label="筛选站点">
+          <option v-if="owner" value="">全部站点</option>
+          <option v-for="s in app.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select>
+        <template v-if="!audit">
+          <select v-model="action" aria-label="筛选动作">
+            <option value="">全部动作</option>
+            <option v-for="a in actions" :key="a">{{ a }}</option>
+          </select>
+          <select v-model="stage" aria-label="筛选阶段">
+            <option value="">全部阶段</option>
+            <option v-for="(v, k) in stages" :value="k" :key="k">{{ v }}</option>
+          </select>
+          <select v-model.number="hours" aria-label="时间范围">
+            <option :value="24">最近 24 小时</option>
+            <option :value="168">最近 7 天</option>
+            <option :value="720">最近 30 天</option>
+          </select>
+        </template>
+      </div>
+      <button class="link" @click="resetFilters">重置</button>
+    </div>
+    <div v-if="error" class="notice danger">
+      {{ error }}
+      <button class="link" @click="load">重试</button>
+    </div>
+    <div v-else-if="loading" class="empty">
+      <LoaderCircle class="spin" />
+      正在加载
+    </div>
+    <EventTable v-else-if="!audit" :rows="events" />
+    <div class="empty" v-else-if="!records.length">
+      <ScrollText />
+      没有匹配的审计记录
+    </div>
+    <div class="table-wrap" v-else>
+      <table>
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>操作人</th>
+            <th>范围</th>
+            <th>操作</th>
+            <th>详情</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="v in records" :key="v.id">
+            <td>{{ time(v.at) }}</td>
+            <td>{{ v.actor }}</td>
+            <td>{{ siteLabel(v.site) }}</td>
+            <td>
+              <span :class="{ danger: v.action === 'login.denied' }">
+                {{ labels[v.action] || v.action }}
+              </span>
+            </td>
+            <td><button class="link" @click="detail = v">查看详情</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-pages">
+      <span>第 {{ cursors.length + 1 }} 页 · 本页 {{ count }} 项</span>
+      <div class="tools">
+        <button class="btn small" @click="page(false)" :disabled="!cursors.length || loading">
+          <ChevronLeft />
+          上一页
+        </button>
+        <button class="btn small" :disabled="count < 50 || loading" @click="page(true)">
+          下一页
+          <ChevronRight />
+        </button>
+      </div>
+    </div>
+  </section>
+  <Modal v-if="detail" large title="审计详情" @close="detail = undefined">
+    <dl class="details">
+      <dt>操作人</dt>
+      <dd>{{ detail.actor }}</dd>
+      <dt>操作时间</dt>
+      <dd>{{ time(detail.at) }}</dd>
+      <dt>事件类型</dt>
+      <dd>{{ detail.action }}</dd>
+      <dt>内容</dt>
+      <dd>
+        <pre class="info-block">{{
+          detail.detail === 'null' ? '—' : JSON.stringify(JSON.parse(detail.detail), null, 2)
+        }}</pre>
+      </dd>
+    </dl>
+  </Modal>
+</template>

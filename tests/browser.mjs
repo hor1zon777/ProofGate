@@ -1,0 +1,242 @@
+import { chromium } from '@playwright/test'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { createHmac, randomBytes } from 'node:crypto'
+import { mkdtemp, mkdir, rm, realpath } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { once } from 'node:events'
+import assert from 'node:assert/strict'
+import { example } from '../examples/site.mjs'
+
+const folder = resolve('artifacts', 'browser')
+await mkdir(folder, { recursive: true })
+const root = await realpath(folder)
+const temp = await mkdtemp(join(root, 'test-'))
+async function port() {
+  const tcp = createServer()
+  tcp.listen(0, '127.0.0.1')
+  await once(tcp, 'listening')
+  const p = tcp.address().port
+  await new Promise((done) => tcp.close(done))
+  return p
+}
+const address = '127.0.0.1:' + (await port()),
+  origin = 'http://' + address
+const program = resolve(
+  process.env.POW_BINARY || 'bin/powcaptcha' + (process.platform === 'win32' ? '.exe' : ''),
+)
+const child = spawn(program, ['-addr', address, '-data', temp], {
+  windowsHide: true,
+  stdio: ['ignore', 'pipe', 'pipe'],
+})
+child.stderr.on('data', (b) => process.stderr.write(b))
+let line = ''
+const link = await new Promise((ok, bad) => {
+  child.on('error', bad)
+  child.stdout.on('data', (buf) => {
+    line += buf
+    const m = line.match(/http:\/\/[^\s]+#invite=[\w-]{43}/)
+    if (m) ok(m[0])
+  })
+  child.on('exit', (code) => bad(Error('Test server exited: ' + code)))
+})
+const windowsChrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+const channel =
+  process.env.CHROME_PATH ||
+  (!existsSync(chromium.executablePath()) && existsSync(windowsChrome) ? windowsChrome : undefined)
+let browser, local, screen
+const errors = []
+// This test acts as the authenticator for a fresh disposable test database.
+function totp(enrollment, offset = 0) {
+  const bits = [...enrollment]
+    .map((v) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(v).toString(2).padStart(5, '0'))
+    .join('')
+  const key = Buffer.from(bits.match(/[01]{8}/g).map((v) => parseInt(v, 2)))
+  const n = Buffer.alloc(8)
+  n.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + offset))
+  const mac = createHmac('sha1', key).update(n).digest(),
+    i = mac.at(-1) & 15
+  return String((mac.readUInt32BE(i) & 0x7fffffff) % 1000000).padStart(6, '0')
+}
+try {
+  browser = await chromium.launch({ executablePath: channel, headless: true })
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 960 },
+    locale: 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
+    reducedMotion: 'reduce',
+  })
+  const page = (screen = await context.newPage())
+  page.setDefaultTimeout(9000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text().slice(0, 200))
+  })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const click = async (name) => button(name).click()
+  const text = async (s) => page.getByText(s, { exact: true }).first().waitFor({ state: 'visible' })
+  const nav = async (s) => page.locator('aside nav').getByText(s, { exact: true }).click()
+  const mobile = () => page.setViewportSize({ width: 390, height: 844 })
+  const desktop = () => page.setViewportSize({ width: 1440, height: 960 })
+  async function snap(name) {
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    assert.ok(overflow <= 1, name + ' overflows by ' + overflow + 'px')
+  }
+  await page.goto(origin)
+  const widget = page.frameLocator('iframe').getByRole('button')
+  await widget.waitFor()
+  await snap('demo')
+  await mobile()
+  await snap('demo-mobile')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await snap('demo-compact')
+  await desktop()
+  await widget.click()
+  await click('提交验证')
+  await text('验证通过')
+  await snap('success')
+  await click('深色主题')
+  await click('自动验证')
+  await button('再试一次').waitFor()
+  console.log('PASS interactive and automatic widget, backend verification and responsive layout')
+  await page.getByText('接入指南', { exact: true }).click()
+  await page.getByText('2. 在网页中嵌入组件').waitFor()
+  await page.goto(origin + '/admin')
+  await text('初始化控制台')
+  await snap('initial')
+  await page.goto(link)
+  await text('设置管理员账户')
+  const key = await page.locator('.enroll code').textContent()
+  const password = randomBytes(20).toString('hex')
+  await page.locator('input[type=password]').fill(password)
+  await page.locator('input[inputmode=numeric]').fill(totp(key, -1))
+  await click('完成设置')
+  await page.locator('.trend canvas').waitFor()
+  await snap('dashboard')
+  await mobile()
+  await snap('dashboard-mobile')
+  await desktop()
+  await page.locator('[aria-label="时间范围"]').selectOption('168')
+  await click('筛选')
+  await page.locator('[aria-label="业务动作"]').selectOption('demo')
+  console.log('PASS owner invitation, TOTP enrollment, real dashboard')
+  await nav('站点管理')
+  const sitePort = await port()
+  // A second HTTP origin, served by an independent business backend.
+  const host = 'http://127.0.0.1:' + sitePort
+  await click('添加站点')
+  await page.locator('dialog input').first().fill('业务接入示例')
+  await page.locator('textarea').fill(host)
+  await page.locator('dialog input').last().fill('contact')
+  await page.locator('dialog').getByRole('button', { name: '添加站点' }).click()
+  await click('显示')
+  const [id, secret] = await page.locator('dialog code').allTextContents()
+  await click('已妥善保存')
+  await snap('sites')
+  await mobile()
+  await snap('sites-mobile')
+  await desktop()
+  await page.locator('article').filter({ hasText: '业务接入示例' }).getByText('接入指南').click()
+  assert.ok((await page.locator('.guide pre').first().textContent()).includes(host))
+  assert.ok((await page.locator('.guide pre').first().textContent()).includes('contact'))
+  local = example({ origin: host, service: origin, site: id, secret })
+  local.listen(sitePort, '127.0.0.1')
+  await once(local, 'listening')
+  const customer = await context.newPage()
+  customer.on('pageerror', (e) => errors.push(e.message))
+  customer.setDefaultTimeout(9000)
+  await customer.goto(host)
+  await customer.frameLocator('iframe').getByRole('button').click()
+  await customer.getByText('提交表单').click()
+  await customer.getByText('服务端复验通过').waitFor()
+  await customer.close()
+  console.log('PASS new site and cross-origin iframe on a separate Node.js business server')
+  await nav('风控策略')
+  await page.locator('select[aria-label="选择站点"]').selectOption(id)
+  await page.locator('input[type=number]').first().fill('320')
+  await click('发布策略')
+  await click('确认发布')
+  await page.getByText(/v2 · 运行中/).waitFor()
+  await snap('policy')
+  await click('版本历史')
+  await page.getByText('查看与回滚').first().click()
+  await click('回滚到此版本')
+  await page.getByText(/v3 · 运行中/).waitFor()
+  await click('封禁名单')
+  await click('添加封禁')
+  await page.locator('dialog input').first().fill('192.0.2.10')
+  await click('确认封禁')
+  await click('解除封禁')
+  await nav('验证日志')
+  await page.locator('tbody tr').first().waitFor()
+  await snap('logs')
+  await nav('成员与权限')
+  await text('当前账号')
+  await nav('操作审计')
+  await page.getByText('查看详情').first().click()
+  await click('关闭')
+  console.log('PASS policy publishing, rollback, ban lifecycle and audit')
+  await nav('备份与恢复')
+  await click('编辑计划')
+  await page.locator('dialog select').first().selectOption('12')
+  await click('保存计划')
+  await text('每 12 小时')
+  await click('立即备份')
+  await page.locator('dialog input').fill('本地还原演练')
+  await click('开始备份')
+  await text('已校验')
+  await snap('backups')
+  await mobile()
+  await snap('backups-mobile')
+  await desktop()
+  await click('试恢复')
+  await click('继续正式恢复')
+  const confirmation = await page.locator('dialog code').textContent()
+  await page.locator('dialog input').first().fill(confirmation)
+  await page.locator('dialog input').last().fill(totp(key))
+  await click('确认正式恢复')
+  await text('登录控制台')
+  await snap('login')
+  await page.getByPlaceholder('输入管理员账号').fill('admin')
+  await page.locator('input[type=password]').fill(password)
+  await page.locator('input[inputmode=numeric]').fill(totp(key, 1))
+  await click('登录')
+  await page.locator('.trend canvas').waitFor()
+  await nav('备份与恢复')
+  await text('恢复前自动保护')
+  await nav('数据总览')
+  await page.locator('.trend canvas').waitFor()
+  await snap('dashboard-live')
+  console.log(
+    'PASS backup scheduling, snapshot, preview, MFA restore, session invalidation and fresh login',
+  )
+  assert.deepEqual(errors, [])
+} catch (e) {
+  // Avoid persisting credentials or enrollment QR codes on failure.
+  if (screen) {
+    const heading = await screen
+      .locator('h1')
+      .first()
+      .textContent({ timeout: 1000 })
+      .catch(() => '')
+    const notice = await screen
+      .locator('.notice.danger')
+      .allTextContents()
+      .catch(() => [])
+    console.error('Page:', heading, 'messages:', notice, 'browser errors:', errors)
+  }
+  throw e
+} finally {
+  await browser?.close()
+  local?.close()
+  if (child.exitCode === null && child.signalCode === null) {
+    const ended = once(child, 'exit')
+    child.kill()
+    await ended
+  }
+  if ((await realpath(temp)) === temp && temp.startsWith(join(root, 'test-')))
+    await rm(temp, { recursive: true, force: true, maxRetries: 3 })
+}

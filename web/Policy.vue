@@ -1,0 +1,366 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
+import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
+import Modal from './Modal.vue'
+type RecordItem = { actor: string; at: number; policy: string; version: number }
+type BanItem = { id: string; kind: string; subject: string; note: string; until_at: number }
+const selected = computed({ get: () => site.value?.id || '', set: (v) => (app.selected = v) })
+const groups: { title: string; help: string; fields: [keyof Policy, string, number, number, string][] }[] =
+  [
+    {
+      title: '计算与时效',
+      help: '采用 PBKDF2 / SHA-256，每次候选计算迭代 2,500 次。',
+      fields: [
+        ['work', '候选数量上限', 100, 2500, '普通档随机抽取计算目标。加难时最多翻倍，上限 2,500。'],
+        ['ttl', '有效期（秒）', 30, 300, '挑战和票据分别计时。到期需要重新验证。'],
+      ],
+    },
+    {
+      title: '限流与配额',
+      help: '各维度独立计数，任一硬性配额耗尽都会拒绝请求。',
+      fields: [
+        ['perIp', '每个 IP / 分钟', 1, 100000000, '同一动作下的来源 IP 限制'],
+        ['perSession', '每个会话 / 分钟', 1, 100000000, '同一动作下的会话频率'],
+        ['perSubject', '每个业务对象 / 分钟', 1, 100000000, '按匿名账号或接收号码标识计数'],
+        ['cooldown', '冷却间隔（秒）', 0, 3600, '按对象计算，缺省时按会话。0 表示关闭。'],
+        ['perMinute', '站点 / 分钟', 1, 100000000, '使用令牌桶，按时间补充额度'],
+        ['perDay', '站点 / 天', 1, 100000000, '每天 UTC 00:00 重置'],
+      ],
+    },
+    {
+      title: '分级响应',
+      help: '按请求频率和近期异常评估风险。已进入追加验证的请求不会签发挑战。',
+      fields: [
+        ['boost', '提高难度阈值', 1, 99, '达到阈值后提高计算量'],
+        ['stepUp', '追加验证阈值', 2, 100, '高于加难阈值，由业务端核实身份'],
+        [
+          'rollout',
+          '策略生效比例（%）',
+          0,
+          100,
+          '按会话分组。0 仅记录命中，100 全量启用。硬性配额始终有效。',
+        ],
+      ],
+    },
+  ]
+const versions = ref<RecordItem[]>([]),
+  bans = ref<BanItem[]>([]),
+  rules = ref<Policy>()
+const tab = ref('rules'),
+  modal = ref(''),
+  pending = ref(false),
+  error = ref(''),
+  detail = ref<RecordItem>()
+const block = ref({ kind: 'ip', value: '', minutes: 60, note: '' })
+const changed = computed(
+  () => rules.value && JSON.stringify(rules.value) !== JSON.stringify(site.value?.policy),
+)
+function reset() {
+  if (site.value) rules.value = { ...site.value.policy }
+}
+async function load() {
+  const id = selected.value
+  if (!id) return
+  try {
+    const [v, b] = await Promise.all([
+      api<RecordItem[]>('sites/' + id + '/history'),
+      api<BanItem[]>('bans?site=' + id),
+    ])
+    if (id === selected.value) {
+      versions.value = v
+      bans.value = b
+    }
+  } catch (e) {
+    warn(e)
+  }
+}
+watch(
+  selected,
+  () => {
+    reset()
+    void load()
+  },
+  { immediate: true },
+)
+function open(m: string) {
+  error.value = ''
+  modal.value = m
+}
+async function commit() {
+  const s = site.value
+  if (!s) return
+  pending.value = true
+  error.value = ''
+  try {
+    if (modal.value === 'ban') {
+      await api('bans', { ...block.value, site: s.id })
+      block.value = { kind: 'ip', value: '', minutes: 60, note: '' }
+      notify('封禁已生效')
+    } else {
+      const policy = modal.value === 'history' ? JSON.parse(detail.value!.policy) : rules.value
+      await api('sites/' + s.id, { ...s, policy })
+      await refreshSites()
+      reset()
+      notify('策略已发布')
+    }
+    modal.value = ''
+    await load()
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    pending.value = false
+  }
+}
+async function remove(id: string) {
+  try {
+    await api('bans/' + id + '/remove', {})
+    await load()
+    notify('已解除封禁')
+  } catch (e) {
+    warn(e)
+  }
+}
+function showHistory(record: RecordItem) {
+  detail.value = record
+  open('history')
+}
+</script>
+<template>
+  <div class="page-head">
+    <div>
+      <h1>风控策略</h1>
+      <p>按站点设置计算成本、硬性配额和风险响应。</p>
+    </div>
+    <select v-if="site" v-model="selected" aria-label="选择站点">
+      <option v-for="s in app.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+    </select>
+  </div>
+  <div v-if="!site" class="card empty">
+    <ShieldCheck />
+    <b>请先添加站点</b>
+    <a href="#sites" class="btn">站点管理</a>
+  </div>
+  <div v-else class="stack">
+    <div class="spread wrap">
+      <div class="segment">
+        <button :class="{ on: tab === 'rules' }" @click="tab = 'rules'">策略配置</button>
+        <button :class="{ on: tab === 'bans' }" @click="tab = 'bans'">封禁名单</button>
+        <button :class="{ on: tab === 'history' }" @click="tab = 'history'">版本历史</button>
+      </div>
+      <span class="pill" :class="site.active ? 'good' : ''">
+        v{{ site.version }} · {{ site.active ? '运行中' : '已停用' }}
+      </span>
+    </div>
+    <form class="stack" v-if="tab === 'rules' && rules" @submit.prevent="open('publish')">
+      <div v-if="!canEdit" class="notice">当前账户只能查看此站点的策略。</div>
+      <section class="card pad" v-for="group in groups" :key="group.title">
+        <div class="group">
+          <div>
+            <h2>{{ group.title }}</h2>
+            <p>{{ group.help }}</p>
+          </div>
+          <div class="form-grid">
+            <label v-for="[k, label, min, max, hint] in group.fields" :key="k" class="field">
+              {{ label }}
+              <input
+                type="number"
+                :min="min"
+                :max="max"
+                :disabled="!canEdit"
+                required
+                v-model.number="rules[k]"
+              />
+              <small>{{ hint }}</small>
+            </label>
+          </div>
+        </div>
+      </section>
+      <div class="spread wrap save-row" v-if="canEdit">
+        <span class="muted small">
+          {{ changed ? '有未保存的修改' : '当前策略已保存' }} · v{{ site.version }}
+        </span>
+        <div class="tools">
+          <button class="btn" type="button" :disabled="!changed" @click="reset">
+            <Undo2 />
+            撤销修改
+          </button>
+          <button class="btn primary" :disabled="!changed">
+            <Save />
+            发布策略
+          </button>
+        </div>
+      </div>
+    </form>
+    <section class="card" v-if="tab === 'bans'">
+      <div class="card-head">
+        <h2>生效中的封禁</h2>
+        <button v-if="canEdit" class="btn primary" @click="open('ban')">
+          <Plus />
+          添加封禁
+        </button>
+      </div>
+      <div class="empty" v-if="!bans.length">
+        <Ban />
+        暂无封禁记录
+      </div>
+      <div v-else class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>类型</th>
+              <th>标识摘要</th>
+              <th>过期时间</th>
+              <th>备注</th>
+              <th v-if="canEdit">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="b in bans" :key="b.id">
+              <td>{{ b.kind }}</td>
+              <td>
+                <code>{{ b.subject }}…</code>
+              </td>
+              <td>{{ time(b.until_at) }}</td>
+              <td>{{ b.note || '—' }}</td>
+              <td v-if="canEdit"><button class="link" @click="remove(b.id)">解除封禁</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card" v-if="tab === 'history'">
+      <div class="card-head">
+        <h2 class="row">
+          <History />
+          策略版本
+        </h2>
+        <span class="small muted">最近 100 个版本</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>版本</th>
+              <th>操作人</th>
+              <th>发布时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="v in versions" :key="v.version">
+              <td>
+                <b>v{{ v.version }}</b>
+                <small v-if="v.version === site.version">当前</small>
+              </td>
+              <td>{{ v.actor }}</td>
+              <td>{{ time(v.at) }}</td>
+              <td>
+                <button class="link" @click="showHistory(v)">
+                  查看{{ canEdit && v.version !== site.version ? '与回滚' : '' }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <Modal
+      v-if="modal"
+      :title="
+        modal === 'ban' ? '添加封禁' : modal === 'history' ? '策略版本 v' + detail?.version : '发布新策略'
+      "
+      :busy="pending"
+      @close="open('')"
+    >
+      <form @submit.prevent="commit" class="stack">
+        <template v-if="modal === 'ban'">
+          <label class="field">
+            类型
+            <select v-model="block.kind">
+              <option value="ip">来源 IP</option>
+              <option value="session">匿名会话</option>
+              <option value="subject">匿名业务对象</option>
+            </select>
+          </label>
+          <label class="field">
+            标识
+            <input
+              v-model.trim="block.value"
+              :placeholder="block.kind === 'ip' ? 'IPv4 或 IPv6 地址' : '接入方提供的匿名标识'"
+              required
+            />
+            <small>仅保存带密钥的摘要，无法还原原始标识。</small>
+          </label>
+          <label class="field">
+            有效时间（分钟）
+            <input type="number" v-model.number="block.minutes" min="1" max="525600" required />
+          </label>
+          <label class="field">
+            备注
+            <input v-model="block.note" maxlength="80" placeholder="请勿填写个人信息" />
+          </label>
+        </template>
+        <template v-else>
+          <div v-if="modal === 'history' && detail" class="details-list">
+            <div class="spread" v-for="field in groups.flatMap((g) => g.fields)" :key="field[0]">
+              <span>{{ field[1] }}</span>
+              <b>{{ JSON.parse(detail.policy)[field[0]] }}</b>
+            </div>
+          </div>
+          <p v-if="canEdit" class="notice warn">
+            <CircleHelp />
+            新策略会立即生效，进行中的验证需重新开始。回滚仅恢复风控参数，不改变站点来源和密钥。
+          </p>
+        </template>
+        <div v-if="error" class="notice danger">{{ error }}</div>
+        <div class="form-actions">
+          <button class="btn" type="button" @click="open('')">关闭</button>
+          <button
+            v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)"
+            class="btn primary"
+            :disabled="pending"
+          >
+            {{ modal === 'ban' ? '确认封禁' : modal === 'history' ? '回滚到此版本' : '确认发布' }}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  </div>
+</template>
+<style scoped>
+.group {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.72fr) 2fr;
+  gap: 34px;
+}
+.group p {
+  font-size: 13px;
+  margin-top: 7px;
+  line-height: 1.8;
+}
+.group input {
+  font-variant-numeric: tabular-nums;
+}
+.save-row {
+  position: sticky;
+  bottom: 12px;
+  background: #fffe;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 20px;
+  box-shadow: 0 3px 20px #12375c0c;
+  backdrop-filter: blur(8px);
+}
+.details-list .spread {
+  font-size: 13px;
+  padding: 6px 0;
+  color: var(--dim);
+}
+@media (max-width: 800px) {
+  .group {
+    grid-template-columns: 1fr;
+    gap: 23px;
+  }
+}
+</style>

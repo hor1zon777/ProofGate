@@ -1,0 +1,223 @@
+import { computed, reactive, ref } from 'vue'
+export type Role = 'owner' | 'operator' | 'reader' | 'key' | 'backup'
+export interface User {
+  id: string
+  name: string
+  role: Role
+  site: string
+  grants: string
+}
+export interface Policy {
+  work: number
+  perIp: number
+  perSession: number
+  perSubject: number
+  perMinute: number
+  perDay: number
+  boost: number
+  stepUp: number
+  rollout: number
+  ttl: number
+  cooldown: number
+}
+export interface Site {
+  id: string
+  name: string
+  origins: string[]
+  actions: string[]
+  active: boolean
+  keyRev: number
+  version: number
+  policy: Policy
+  created: number
+  updated: number
+}
+export interface Entry {
+  id: number
+  at: number
+  site: string
+  action: string
+  flow: string
+  stage: string
+  reason: string
+  version: number
+  risk: string
+  ms: number
+  device: string
+}
+export const roleName: Record<Role, string> = {
+  owner: '平台管理员',
+  operator: '策略编辑',
+  reader: '站点只读',
+  key: '密钥管理',
+  backup: '备份管理员',
+}
+export const stages: Record<string, string> = {
+  issued: '挑战签发',
+  solved: '计算通过',
+  verified: '复验通过',
+  completed: '业务完成',
+  denied: '请求拒绝',
+  abuse: '确认滥用',
+  legitimate: '复核正常',
+}
+export const reasons: Record<string, string> = {
+  baseline: '常规策略',
+  banned: '封禁名单',
+  day: '每日配额',
+  minute: '站点频率',
+  ip: 'IP 频率',
+  subject: '对象频率',
+  session: '会话频率',
+  cooldown: '冷却期',
+  step_up: '追加验证',
+  boost: '提高难度',
+  observe: '观察命中',
+  invalid_ticket: '票据无效或已使用',
+  spent_proof: '挑战不可用',
+  demo: '本地体验',
+  feedback: '业务反馈',
+}
+export const roleGrants: Record<string, string> = {
+  list: '查看与校验',
+  create: '创建备份',
+  export: '下载',
+  import: '导入',
+  delete: '删除',
+  restore: '试恢复与恢复',
+  plan: '管理计划与保留',
+}
+export const app = reactive<{
+  user: User | null
+  sites: Site[]
+  origin: string
+  demo: boolean
+  setup: boolean
+  setupFile: boolean
+  selected: string
+  refresh: number
+}>({
+  user: null,
+  sites: [],
+  origin: location.origin,
+  demo: false,
+  setup: false,
+  setupFile: false,
+  selected: '',
+  refresh: 0,
+})
+export const owner = computed(() => app.user?.role === 'owner')
+export const site = computed(() => app.sites.find((s) => s.id === app.selected) || app.sites[0])
+export const canEdit = computed(() => owner.value || app.user?.role === 'operator')
+export const canKey = computed(() => owner.value || app.user?.role === 'key')
+export function canBackup(perm: string) {
+  return owner.value || !!app.user?.grants.split(',').includes(perm)
+}
+export const siteLabel = (id: string) => app.sites.find((s) => s.id === id)?.name || id || '平台'
+export const time = (n: number, withoutYear = false) => {
+  if (!n) return '—'
+  const d = new Date(n * 1000),
+    z = (i: number) => String(i).padStart(2, '0')
+  return (
+    (withoutYear ? '' : d.getFullYear() + '-') +
+    z(d.getMonth() + 1) +
+    '-' +
+    z(d.getDate()) +
+    ' ' +
+    z(d.getHours()) +
+    ':' +
+    z(d.getMinutes()) +
+    ':' +
+    z(d.getSeconds())
+  )
+}
+export function size(n: number) {
+  if (!Number.isFinite(n)) return '—'
+  const i = Math.min(3, Math.floor(Math.log(Math.max(1, n)) / Math.log(1024)))
+  return (n / 1024 ** i).toFixed(i ? 1 : 0) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][i]
+}
+export async function api<T = unknown>(path: string, data?: unknown): Promise<T> {
+  const r = await response(path, data)
+  return r.json()
+}
+export class APIError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+export async function response(path: string, data?: unknown) {
+  const file = data instanceof File
+  const r = await fetch('/api/' + path, {
+    method: data === undefined ? 'GET' : 'POST',
+    headers: {
+      'X-Pow-Request': '1',
+      'Content-Type': file ? 'application/octet-stream' : 'application/json',
+    },
+    body: file ? data : data === undefined ? undefined : JSON.stringify(data),
+    cache: 'no-store',
+  })
+  if (!r.ok) {
+    const b = await r.json().catch(() => ({}))
+    if (r.status === 401 && b.code === 'unauthorized') {
+      app.user = null
+      app.sites = []
+      app.selected = ''
+    }
+    throw new APIError(b.code || 'unknown', b.message || '请求未成功，请重试')
+  }
+  return r
+}
+export function errorText(e: unknown) {
+  return e instanceof APIError ? e.message : '网络或服务异常，请稍后重试'
+}
+export const toast = ref<{ text: string; type: string } | null>(null)
+let timer = 0
+export function notify(text: string, type = 'good') {
+  clearTimeout(timer)
+  toast.value = { text, type }
+  timer = window.setTimeout(() => (toast.value = null), 3600)
+}
+export function warn(e: unknown) {
+  notify(errorText(e), 'danger')
+}
+export async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notify('已复制到剪贴板')
+  } catch {
+    notify('无法访问剪贴板，请手动复制', 'danger')
+  }
+}
+export async function refreshSites() {
+  if (!app.user || app.user.role === 'backup') {
+    app.sites = []
+    return
+  }
+  const result = await api<{ sites: Site[] }>('sites')
+  app.sites = result.sites
+  if (app.selected && !app.sites.some((s) => s.id === app.selected)) app.selected = ''
+}
+export async function loadSession() {
+  const data = await api<{
+    user: User | null
+    origin: string
+    setup?: boolean
+    setupFile?: boolean
+    demo: boolean
+    maintenance?: boolean
+  }>('session')
+  if (data.maintenance) throw new APIError('maintenance', '正在进行数据库维护，请稍后重试')
+  app.origin = data.origin
+  app.setup = !!data.setup
+  app.setupFile = !!data.setupFile
+  app.demo = data.demo
+  if (data.user?.role !== 'backup' && data.user) {
+    const result = await api<{ sites: Site[] }>('sites')
+    app.sites = result.sites
+  } else app.sites = []
+  app.user = data.user
+  app.selected = data.user?.site || ''
+}

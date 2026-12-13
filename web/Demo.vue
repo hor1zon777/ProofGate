@@ -1,0 +1,792 @@
+<script setup lang="ts">
+import { computed, ref, onBeforeUnmount, onMounted, nextTick, watch } from 'vue'
+import {
+  ArrowUpRight,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Info,
+  Moon,
+  Sun,
+  RotateCcw,
+  Terminal,
+  Trash2,
+  LoaderCircle,
+  RefreshCw,
+  BadgeCheck,
+  ShieldCheck,
+  CodeXml,
+  Monitor,
+  CircleAlert,
+} from '@lucide/vue'
+import Guide from './Guide.vue'
+import type { Widget, Update } from './protocol'
+
+const guide = ref(location.hash === '#guide')
+const origin = location.origin
+const host = ref<HTMLDivElement>()
+const auto = ref(false),
+  dark = ref(false),
+  stage = ref(0),
+  complete = ref(false),
+  checking = ref(false)
+const timings = ref<(number | null)[]>([null, null, null, null])
+const error = ref(''),
+  tokenReady = ref(false)
+const logview = ref<HTMLElement>()
+const logs = ref<{ at: string; type: string; text: string }[]>([])
+const steps = [
+  ['签发挑战', '服务端生成带签名的计算任务'],
+  ['计算工作量证明', '浏览器在独立线程中求解'],
+  ['获取验证票据', '服务端验算，返回一次性票据'],
+  ['业务端复验', '核销票据，确认本次操作'],
+]
+let widget: Widget | undefined,
+  started = 0,
+  action = 0,
+  clock = 0
+const elapsed = computed(() => timings.value.reduce<number>((a, b) => a + (b || 0), 0))
+function log(type: string, text: string) {
+  logs.value.push({ at: new Date().toLocaleTimeString('zh-CN', { hour12: false }), type, text })
+  if (logs.value.length > 60) logs.value.shift()
+  void nextTick(() => {
+    if (logview.value) logview.value.scrollTop = logview.value.scrollHeight
+  })
+}
+function init() {
+  action++
+  widget?.destroy()
+  error.value = ''
+  stage.value = 0
+  complete.value = checking.value = tokenReady.value = false
+  timings.value = [null, null, null, null]
+  if (!host.value || guide.value) return
+  widget = window.PowCaptcha.render(host.value, {
+    site: 'local_demo',
+    challenge: '/demo/challenge',
+    mode: auto.value ? 'auto' : 'click',
+    theme: dark.value ? 'dark' : 'light',
+    onState: update,
+    onSuccess() {
+      tokenReady.value = true
+      if (auto.value) void submit()
+    },
+  })
+}
+function update(e: Update) {
+  const ms = Math.round(performance.now() - clock)
+  clock = performance.now()
+  switch (e.phase) {
+    case 'ready':
+      break
+    case 'issuing':
+      stage.value = 1
+      error.value = ''
+      tokenReady.value = false
+      started = performance.now()
+      timings.value = [null, null, null, null]
+      log('POST', '/demo/challenge  ·  请求工作量证明挑战')
+      break
+    case 'working':
+      stage.value = 2
+      timings.value[0] = ms
+      log('200', '已签发挑战  ' + e.id?.slice(0, 10) + '…  ·  PBKDF2 / SHA-256')
+      break
+    case 'solving':
+      stage.value = 3
+      timings.value[1] = e.ms || ms
+      log('PoW', '计算完成  ·  ' + timings.value[1] + ' ms')
+      break
+    case 'solved':
+      stage.value = 4
+      timings.value[2] = ms
+      log('200', '已收到一次性票据  ·  ' + Math.round(performance.now() - started) + ' ms')
+      break
+    case 'expired':
+      if (!complete.value) {
+        tokenReady.value = false
+        stage.value = 0
+        error.value = '票据已过期，请重新验证'
+        log('INFO', error.value)
+      }
+      break
+    case 'error':
+      error.value = e.message || '验证失败'
+      tokenReady.value = false
+      log('ERROR', error.value)
+      break
+  }
+}
+async function submit() {
+  if (complete.value) {
+    init()
+    return
+  }
+  if (!tokenReady.value || checking.value) return
+  checking.value = true
+  const seq = action
+  const start = performance.now()
+  log('POST', '/demo/submit  ·  正在进行服务端复验')
+  try {
+    const r = await fetch('/demo/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Pow-Request': '1' },
+      body: JSON.stringify({ token: widget?.getToken() }),
+      signal: AbortSignal.timeout(10000),
+    })
+    const body = await r.json()
+    if (seq !== action) return
+    if (!r.ok || !body.success) throw new Error(body.message || '服务端复验失败')
+    complete.value = true
+    stage.value = 5
+    timings.value[3] = Math.round(performance.now() - start)
+    log('200', '业务端复验通过  ·  票据已核销')
+  } catch (e) {
+    if (seq !== action) return
+    error.value = e instanceof Error ? e.message : '复验失败，请重新验证'
+    tokenReady.value = false
+    log('ERROR', error.value)
+  } finally {
+    if (seq === action) checking.value = false
+  }
+}
+watch(dark, init)
+function toggleMode(next: boolean) {
+  if (next === auto.value) return
+  auto.value = next
+  init()
+}
+function reset() {
+  log('INFO', '已重置验证组件')
+  init()
+}
+async function tab() {
+  guide.value = location.hash === '#guide'
+  await nextTick()
+  init()
+}
+onMounted(() => {
+  log('INFO', '验证组件已就绪，等待发起验证')
+  init()
+  window.addEventListener('hashchange', tab)
+})
+onBeforeUnmount(() => {
+  widget?.destroy()
+  window.removeEventListener('hashchange', tab)
+})
+</script>
+
+<template>
+  <header class="demo-nav">
+    <div class="demo-width spread">
+      <div class="row">
+        <a href="#" class="brand">
+          <img src="/mark.svg" alt="" />
+          PowCaptcha
+        </a>
+        <nav>
+          <a href="#" :class="{ selected: !guide }">在线演示</a>
+          <a href="#guide" :class="{ selected: guide }">接入指南</a>
+        </nav>
+      </div>
+      <a class="btn" href="/admin">
+        管理控制台
+        <ArrowUpRight />
+      </a>
+    </div>
+  </header>
+  <main class="demo-width playground">
+    <template v-if="!guide">
+      <div class="welcome spread">
+        <div>
+          <h1>验证体验</h1>
+          <p>体验工作量证明（PoW）验证码，实时查看从签发挑战到业务复验的全过程。</p>
+        </div>
+        <span class="service">
+          <span class="dot"></span>
+          本地体验站
+        </span>
+      </div>
+      <div class="workspace">
+        <section class="card preview">
+          <div class="card-head">
+            <h2 class="row">
+              <Monitor />
+              组件预览
+            </h2>
+            <div class="row">
+              <div class="segment themes">
+                <button title="浅色主题" aria-label="浅色主题" :class="{ on: !dark }" @click="dark = false">
+                  <Sun />
+                </button>
+                <button title="深色主题" aria-label="深色主题" :class="{ on: dark }" @click="dark = true">
+                  <Moon />
+                </button>
+              </div>
+              <button class="icon-btn flat" aria-label="重置组件" title="重置组件" @click="reset">
+                <RotateCcw />
+              </button>
+            </div>
+          </div>
+          <div class="stage" :class="{ dark }">
+            <div class="demo-box">
+              <div ref="host" class="iframe-host"></div>
+              <button v-if="error && !tokenReady" class="btn big primary" @click="reset">
+                重新验证
+                <RefreshCw />
+              </button>
+              <button
+                v-else
+                class="btn big primary"
+                :disabled="!complete && (!tokenReady || checking)"
+                @click="submit"
+              >
+                <template v-if="complete">
+                  再试一次
+                  <RefreshCw />
+                </template>
+                <template v-else-if="checking">
+                  复验中
+                  <LoaderCircle class="spin" />
+                </template>
+                <template v-else>
+                  提交验证
+                  <ArrowRight />
+                </template>
+              </button>
+            </div>
+          </div>
+          <div class="demo-footer spread">
+            <span>交互方式</span>
+            <div class="segment">
+              <button :class="{ on: !auto }" @click="toggleMode(false)">点击验证</button>
+              <button :class="{ on: auto }" @click="toggleMode(true)">自动验证</button>
+            </div>
+          </div>
+        </section>
+        <section class="card flow">
+          <div class="card-head">
+            <h2 class="row">
+              <ShieldCheck />
+              验证流程
+            </h2>
+            <span :class="['pill', error ? 'danger' : complete ? 'good' : stage ? 'blue' : '']">
+              <span class="dot"></span>
+              {{
+                error
+                  ? '未通过'
+                  : complete
+                    ? '验证通过'
+                    : stage === 4 && !checking
+                      ? '等待提交'
+                      : stage
+                        ? '验证中'
+                        : '等待验证'
+              }}
+            </span>
+          </div>
+          <ol>
+            <li
+              v-for="(s, i) in steps"
+              :key="i"
+              :class="{
+                done: stage > i + 1,
+                active: stage === i + 1 || (!stage && !i),
+                failed: error && stage === i + 1,
+              }"
+            >
+              <span class="number">
+                <Check v-if="stage > i + 1" />
+                <LoaderCircle
+                  class="spin"
+                  v-else-if="!error && stage === i + 1 && (stage !== 4 || checking)"
+                />
+                <template v-else>{{ i + 1 }}</template>
+              </span>
+              <div>
+                <b>{{ s[0] }}</b>
+                <p>{{ s[1] }}</p>
+              </div>
+              <span class="mono time">{{ timings[i] !== null ? timings[i] + ' ms' : '—' }}</span>
+            </li>
+          </ol>
+          <div class="flow-result" aria-live="polite">
+            <div v-if="error" class="notice danger">
+              <CircleAlert />
+              {{ error }}
+            </div>
+            <div v-else-if="complete" class="notice good">
+              <BadgeCheck />
+              验证成功，处理总耗时 {{ elapsed }} ms
+            </div>
+            <div v-else class="notice">
+              <Info />
+              {{
+                stage === 4
+                  ? '计算已完成，点击「提交验证」核销票据。'
+                  : auto
+                    ? '组件会自动开始计算并提交验证。'
+                    : '点击预览中的验证框，开始本机计算。'
+              }}
+            </div>
+          </div>
+        </section>
+      </div>
+      <section class="terminal">
+        <div class="spread">
+          <h2 class="row">
+            <Terminal />
+            运行日志
+          </h2>
+          <button class="row" @click="logs = []" :disabled="!logs.length">
+            <Trash2 />
+            清空
+          </button>
+        </div>
+        <div ref="logview" class="log-view" aria-live="polite">
+          <p v-if="!logs.length">暂无日志</p>
+          <div v-for="(entry, i) in logs" :key="i" class="log-row">
+            <span class="mono">{{ entry.at }}</span>
+            <strong class="mono" :data-type="entry.type">{{ entry.type }}</strong>
+            <span>{{ entry.text }}</span>
+          </div>
+        </div>
+      </section>
+      <div class="demo-bottom spread">
+        <span>
+          PowCaptcha
+          <span class="version">v1.0</span>
+        </span>
+        <a class="row" href="#guide">
+          <CodeXml />
+          接入到我的网站
+          <ChevronRight />
+        </a>
+      </div>
+    </template>
+    <template v-else>
+      <div class="welcome">
+        <h1>接入指南</h1>
+        <p>只需在业务端接入挑战签发和票据复验，浏览器计算由组件完成。</p>
+      </div>
+      <div class="card guide-page"><Guide :origin="origin" /></div>
+    </template>
+  </main>
+</template>
+<style>
+.demo-nav {
+  border-bottom: 1px solid var(--line);
+  background: white;
+}
+.demo-width {
+  max-width: 1168px;
+  margin: auto;
+  padding: 0 28px;
+}
+.demo-nav > .spread {
+  height: 70px;
+}
+.demo-nav nav {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  height: 70px;
+  gap: 34px;
+  margin-left: 47px;
+}
+.demo-nav nav a {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  font-weight: 500;
+  color: #606f87;
+  position: relative;
+  white-space: nowrap;
+}
+.demo-nav nav a:hover {
+  text-decoration: none;
+  color: var(--primary);
+}
+.demo-nav nav a.selected {
+  color: var(--primary);
+  font-weight: 600;
+}
+.demo-nav nav a.selected:after {
+  content: '';
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--primary);
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+.playground {
+  padding-top: 36px;
+  padding-bottom: 32px;
+}
+.welcome {
+  margin-bottom: 26px;
+}
+.welcome h1 {
+  font-size: 28px;
+  letter-spacing: -0.04em;
+  margin-bottom: 6px;
+}
+.welcome p {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.service {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  font-size: 13px;
+  color: #455572;
+  background: white;
+  border: 1px solid #e2e7ef;
+  border-radius: 30px;
+  white-space: nowrap;
+}
+.service .dot {
+  color: #0fb590;
+  box-shadow: 0 0 0 4px #e4f7f0;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 22px;
+  margin-bottom: 22px;
+}
+.workspace > section {
+  display: flex;
+  flex-direction: column;
+}
+.workspace .card-head {
+  height: 66px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 23px;
+}
+.workspace .card-head h2 svg {
+  color: #52617c;
+  width: 19px;
+  height: 19px;
+}
+.themes button {
+  width: 33px;
+  padding: 0;
+}
+.preview .card-head > .row {
+  gap: 12px;
+}
+.stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  position: relative;
+  background-color: #f2f6ff;
+  background-image:
+    radial-gradient(#cdd8f2 1px, transparent 1px), radial-gradient(ellipse at center, #fff 0%, #f2f6ff 75%);
+  background-size:
+    18px 18px,
+    100% 100%;
+  background-position: center;
+  padding: 40px 20px;
+  min-height: 280px;
+  transition: background-color 0.2s;
+}
+.stage.dark {
+  background-color: #111e37;
+  background-image:
+    radial-gradient(#304162 1px, transparent 1px),
+    radial-gradient(ellipse at center, #1c3152 0%, #111e37 75%);
+}
+.demo-box {
+  width: min(330px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+  justify-self: center;
+}
+.demo-box .btn {
+  width: 100%;
+  min-height: 43px;
+  gap: 10px;
+}
+.demo-box .btn:disabled {
+  opacity: 1;
+  background: #d8e1f5;
+  border-color: #d8e1f5;
+  color: #6c7fa4;
+  box-shadow: none;
+}
+.dark .demo-box .btn:disabled {
+  background: #334662;
+  border-color: #334662;
+  color: #95a9c5;
+}
+.iframe-host {
+  border-radius: 10px;
+  box-shadow:
+    0 8px 24px #1838840e,
+    0 2px 5px #203a6a09;
+}
+.demo-footer {
+  border-top: 1px solid var(--line);
+  padding: 16px 23px;
+  font-size: 13px;
+  color: #55647b;
+}
+.flow ol {
+  list-style: none;
+  display: grid;
+  gap: 24px;
+  padding: 22px 24px;
+  flex: 1;
+}
+.flow li {
+  display: flex;
+  gap: 15px;
+  position: relative;
+  align-items: flex-start;
+}
+.flow li .number {
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: #f2f5fa;
+  border: 1px solid #e7ecf4;
+  width: 30px;
+  height: 30px;
+  color: #7d8ca6;
+  font:
+    600 13px 'Segoe UI',
+    sans-serif;
+}
+.flow li:not(:last-child):before {
+  content: '';
+  position: absolute;
+  top: 36px;
+  bottom: -18px;
+  left: 14px;
+  width: 1px;
+  background: #e0e6f1;
+}
+.flow li.done:not(:last-child):before {
+  background: #8adac9;
+}
+.flow li.active .number {
+  background: #eaf0ff;
+  border-color: #c9d7ff;
+  color: var(--primary);
+}
+.flow li.done .number {
+  background: #ddf8ee;
+  border-color: #bbefdd;
+  color: var(--green);
+}
+.flow li.failed .number {
+  background: #fff0f1;
+  border-color: #fedbdd;
+  color: var(--bad);
+}
+.flow li b {
+  font-size: 14px;
+}
+.flow li p {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.flow li .time {
+  margin-left: auto;
+  color: #8392ac;
+  font-size: 12px;
+  margin-top: 4px;
+  white-space: nowrap;
+}
+.flow-result {
+  padding: 0 23px 20px;
+}
+.flow-result .notice {
+  border: 0;
+  padding: 11px 13px;
+  color: #476096;
+  background: #f2f6ff;
+}
+.flow-result .notice svg {
+  color: var(--primary);
+}
+.flow-result .good,
+.flow-result .good svg {
+  color: var(--green);
+  background: #e9faf4;
+}
+.flow-result .danger,
+.flow-result .danger svg {
+  color: var(--bad);
+  background: #fff3f2;
+}
+.terminal {
+  border-radius: 14px;
+  color: #ecf1ff;
+  background: #111d33;
+  overflow: hidden;
+  box-shadow: 0 4px 10px #0c203c06;
+}
+.terminal > .spread {
+  padding: 14px 22px;
+  border-bottom: 1px solid #29354c;
+}
+.terminal h2 {
+  font-size: 14px;
+  gap: 9px;
+}
+.terminal h2 svg {
+  color: #9bb8fb;
+}
+.terminal button {
+  color: #a5b3c9;
+  gap: 6px;
+  font-size: 12px;
+}
+.terminal button svg {
+  width: 14px;
+  height: 14px;
+}
+.terminal button:hover {
+  color: white;
+}
+.log-view {
+  padding: 14px 22px;
+  height: 116px;
+  overflow: auto;
+  scrollbar-color: #40506a transparent;
+  font-size: 13px;
+}
+.log-row {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 64px 49px auto;
+  line-height: 28px;
+  color: #c9d5ed;
+}
+.log-row .mono:first-child {
+  color: #8795b0;
+}
+.log-row strong {
+  font-size: 12px;
+  color: #83acff;
+  letter-spacing: 0.02em;
+}
+.log-row strong[data-type='200'],
+.log-row strong[data-type='PoW'] {
+  color: #56dec1;
+}
+.log-row strong[data-type='ERROR'] {
+  color: #ff827f;
+}
+.demo-bottom {
+  padding: 20px 1px 0;
+  font-size: 12px;
+  color: #8593a9;
+}
+.demo-bottom .version {
+  margin-left: 5px;
+}
+.demo-bottom a {
+  font-size: 13px;
+  gap: 6px;
+}
+.guide-page {
+  padding: 28px;
+}
+@media (max-width: 860px) {
+  .workspace {
+    grid-template-columns: 1fr 1fr;
+  }
+  .flow ol {
+    padding: 20px;
+  }
+  .demo-width {
+    padding-inline: 20px;
+  }
+  .flow li {
+    gap: 10px;
+  }
+  .flow-result {
+    padding: 0 18px 18px;
+  }
+}
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: 100%;
+  }
+  .demo-nav nav {
+    margin-left: 22px;
+    gap: 16px;
+  }
+  .demo-width {
+    padding-inline: 16px;
+  }
+  .playground {
+    padding-top: 24px;
+  }
+  .service {
+    display: none;
+  }
+  .welcome {
+    margin-bottom: 18px;
+  }
+  .welcome h1 {
+    font-size: 24px;
+  }
+  .welcome p {
+    font-size: 13px;
+  }
+  .stage {
+    min-height: 240px;
+    padding: 32px 14px;
+  }
+  .workspace .card-head {
+    padding: 0 16px;
+    height: 58px;
+  }
+  .demo-footer {
+    padding: 13px 16px;
+  }
+  .guide-page {
+    padding: 18px;
+  }
+  .log-view {
+    padding: 12px 15px;
+    font-size: 12px;
+  }
+  .log-row {
+    grid-template-columns: 56px 38px auto;
+    gap: 10px;
+  }
+}
+@media (max-width: 570px) {
+  .demo-nav > .spread {
+    height: 101px;
+    position: relative;
+    padding-bottom: 42px;
+  }
+  .demo-nav nav {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 42px;
+    margin-left: 16px;
+    gap: 26px;
+    font-size: 13px;
+  }
+  .demo-nav .btn {
+    font-size: 12px;
+    min-height: 33px;
+  }
+}
+</style>

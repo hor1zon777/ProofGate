@@ -1,0 +1,124 @@
+# 站点接入
+
+## 先跑通一个独立站点
+
+启动 PowCaptcha 后，在控制台新建站点，允许来源填 `http://127.0.0.1:9090`，业务动作填 `contact`。保存仅显示一次的两项配置。在另外的终端进入项目根目录，使用下面的命令运行本地示例。请在临时终端中提供开发站点密钥。
+
+```powershell
+$env:POW_SITE = Read-Host "Site Key"
+$secret = Read-Host "Secret Key" -AsSecureString
+$env:POW_SECRET = [System.Net.NetworkCredential]::new('', $secret).Password
+try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
+```
+
+访问 [http://127.0.0.1:9090](http://127.0.0.1:9090)。网页来自 9090 端口，组件来自 8787 端口。示例通过独立的业务服务器申请挑战、核销票据和回传业务完成事件，不会发送短信、写入账号或联系外部服务。示例仅用于本地演示，业务会话使用有上限的进程内存。生产接入应使用业务系统已有的会话和持久化操作记录。
+
+## 接口约定
+
+服务端接口均接收 JSON POST。每个业务请求都使用 `Authorization: Bearer <Secret Key>` 并在请求体中提供公开站点标识 `site`。签发和核销请求只从业务服务器发出。使用 HTTPS，限制超时，关闭跨主机重定向。不要把密钥写入浏览器、URL、监控事件或前端构建变量。
+
+### 1. 业务后端签发挑战
+
+在自己的业务域名上提供 `POST /captcha/challenge`。核对当前用户或匿名会话，实施来源及 CSRF 检查。生成新的加密随机操作 ID，在服务端把它与会话、动作和不可变目标绑定，再调用 `POST /v1/challenges`。
+
+```json
+{
+  "site": "pc_REPLACE_WITH_SITE_KEY",
+  "action": "login",
+  "origin": "https://app.example.com",
+  "operation": "m2mStg6uAe8uTaRN2W20d5fo",
+  "remoteIp": "192.0.2.19",
+  "session": "Rf1h3D2a0Lr9wWvccUmf80wa",
+  "subject": "iByl5mC9rNyFs7PSj4F0LcLm"
+}
+```
+
+- `origin` 为业务页面精确来源。必须与管理后台的允许来源一致，不含路径、查询参数或默认端口。公开站点使用 HTTPS。
+- `action` 为已配置的业务动作，允许 1 至 32 位小写字母、数字、下划线和连字符，以小写字母开头。
+- `operation` 每次签发都使用新值。用户重试时，旧操作应作废。不要把账号、密码或手机号拼入操作 ID。
+- `session` 使用对当前会话稳定的随机匿名标识。不要发送原始登录 Cookie。
+- `subject` 是业务对象的稳定匿名标识。`login` 与 `sms` 必填，其他动作可省略。可用业务服务器单独保管的密钥对标准化账号或号码做 HMAC，再编码为不带填充的 Base64URL。请勿发送明文号码。
+- `operation`、`session`、`subject` 和反馈的 `event` 均使用 16 至 96 位字母、数字、下划线和连字符。示例值只展示格式。
+- `remoteIp` 从服务端连接信息或已配置的可信代理获得，不直接采用用户提交的地址。
+
+成功时把完整的挑战对象原样返回网页。挑战包含 `parameters` 和 `signature`。业务后端可将失败响应转换成站点自己的引导，尤其是 `step_up_required`。
+
+### 2. 加载网页组件
+
+```html
+<form method="post" action="/submit">
+  <div id="captcha"></div>
+  <button id="submit" disabled>提交</button>
+</form>
+<script src="https://pow.example.com/powcaptcha.js"></script>
+<script>
+  const submit = document.querySelector('#submit')
+  const challenge = PowCaptcha.render('#captcha', {
+    site: 'pc_REPLACE_WITH_SITE_KEY',
+    challenge: '/captcha/challenge',
+    mode: 'click',
+    theme: 'auto',
+    onSuccess() { submit.disabled = false },
+    onExpire() { submit.disabled = true },
+    onError() { submit.disabled = true }
+  })
+</script>
+```
+
+站点使用 CSP 时，应在 `script-src` 和 `frame-src` 允许组件来源，将初始化代码放入业务自己的受信任脚本。SDK 默认以脚本所在来源作为组件服务地址。宿主可通过显式 `service` 选项指定 HTTPS 组件服务来源，以便自托管固定版本的 SDK。网页应在允许的来源下打开。组件不依赖第三方 Cookie。
+
+| 参数或方法 | 含义 |
+| --- | --- |
+| `challenge` | 同源 POST 地址，或接收 AbortSignal 并返回挑战对象的异步函数。需自行附带业务鉴权及 CSRF 信息时使用函数 |
+| `mode` | `click` 或 `auto`，默认点击开始 |
+| `theme` | `light`、`dark` 或 `auto` |
+| `onState` | 接收包含 `phase` 的状态对象。常用阶段为 ready、issuing、working、solving、solved、expired 和 error |
+| `onSuccess(token)` | 收到短期票据，可继续提交。标准表单也可读取自动生成的隐藏字段 `powcaptcha-token` |
+| `onError(message)`、`onExpire()` | 提示用户重试或转入等效的其他验证途径 |
+| `getToken()`、`execute()`、`reset()`、`destroy()` | 读取当前票据、触发计算、重置状态、清理实例 |
+
+组件内部使用 Web Worker 调用 Web Crypto，最长计算 5 秒。提交到 `/v1/solutions` 的答案由验证服务检查，成功后返回 `token`、`expires` 和 `ttl`。这一步无需业务密钥。正常集成直接使用 SDK。
+
+### 3. 业务后端核销
+
+收到表单后先检查业务会话、请求来源、动作、操作目标和权限。使用服务端已保存的预期上下文调用 `POST /v1/siteverify`。表单提供的唯一验证输入是票据。
+
+```json
+{
+  "site": "pc_REPLACE_WITH_SITE_KEY",
+  "origin": "https://app.example.com",
+  "action": "login",
+  "operation": "m2mStg6uAe8uTaRN2W20d5fo",
+  "token": "<powcaptcha-token>"
+}
+```
+
+只有 HTTP 200、`success` 为布尔真且返回的 `site`、`origin`、`action`、`operation` 与预期一致，才能进入后续业务处理。返回还包含 `risk` 和挑战 `id`。每个挑战只能解答一次，每张票据只能成功核销一次。过期、重复、上下文不匹配、网络异常、超时或解析失败均不得跳过校验。
+
+用业务操作 ID 保证发送短信、下单等动作幂等。复验响应丢失时，先查业务状态，结果不确定时不重复执行。验证码平台不代管业务端的交易、账号验证或费用预算。
+
+### 4. 反馈业务结果
+
+`POST /v1/feedback` 接收已核销操作的业务结果。
+
+```json
+{
+  "site": "pc_REPLACE_WITH_SITE_KEY",
+  "operation": "m2mStg6uAe8uTaRN2W20d5fo",
+  "event": "C8wpBuE0GBw9hPL5EyGawXcB",
+  "kind": "completed"
+}
+```
+
+`completed` 表示业务完成。`abuse` 和 `legitimate` 表示已复核的滥用或正常结果，同一操作只能有一个复核结论。相同事件 ID 和相同内容可安全重试。新的结果要使用新的事件 ID。在明细清理前回传，默认保存 30 天。
+
+### 常见返回码
+
+| HTTP | code | 业务处理 |
+| --- | --- | --- |
+| 400 | invalid_input、invalid_proof、invalid_ticket | 检查请求，票据或挑战失效后发起新操作 |
+| 403 | forbidden | 核对授权、站点状态、来源、动作与封禁 |
+| 403 | step_up_required | 暂停当前动作，走业务端已绑定的通行密钥、MFA 或其他身份核验 |
+| 409 | duplicate_operation、duplicate_feedback | 核对已提交的操作或反馈事件 |
+| 429 | rate_limited | 降低频率并提示稍后再试 |
+| 503 | unavailable | 维护或暂时不可用，拒绝继续受保护操作 |
