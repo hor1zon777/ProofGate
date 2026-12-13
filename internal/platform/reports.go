@@ -87,7 +87,11 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, p principal) (an
 	}
 	rules := map[string]int{}
 	denials := map[string]int{}
-	rows, e := a.db.read.QueryContext(ctx, "SELECT hour,stage,reason,sum(total) FROM metrics WHERE "+f.where+" GROUP BY hour,stage,reason", f.args...)
+	rows, e := a.db.read.QueryContext(ctx, `SELECT hour,stage,reason,sum(total) FROM (
+ SELECT hour,stage,reason,total FROM metrics WHERE `+f.where+`
+ UNION ALL SELECT at/3600*3600,stage,reason,1 FROM events
+ WHERE id>CAST((SELECT value FROM meta WHERE name='rollup') AS INTEGER) AND `+strings.Replace(f.where, "hour", "at", 1)+`
+ ) GROUP BY hour,stage,reason`, append(append([]any{}, f.args...), f.args...)...)
 	if e != nil {
 		return nil, e
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func (a *App) preview(id string) (object, error) {
@@ -108,7 +109,7 @@ func prepareCandidate(db *database, current string) error {
 		}
 		defer db.write.Exec("DETACH DATABASE live")
 	}
-	return db.tx(ctx, func(t *sql.Tx) error {
+	return db.timedTx(ctx, 2*time.Hour, func(t *sql.Tx) error {
 		if _, e := t.Exec(`DELETE FROM sessions; DELETE FROM invites;
     UPDATE flows SET ticket=NULL, deadline=0, expires=0 WHERE verified IS NULL;`); e != nil {
 			return e

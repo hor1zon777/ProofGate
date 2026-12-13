@@ -77,6 +77,7 @@ npm run test:browser
 
 `npm run bundle` 生成 `bin/powcaptcha.exe` 或当前平台上的 `bin/powcaptcha`。浏览器测试只使用临时目录、临时账号和随机本地端口。Windows 自动尝试已安装的 Chrome，也可设置 `CHROME_PATH` 或执行 `npx playwright install chromium`。
 
+- [版本记录](CHANGELOG.md)
 - [设计与实现取舍](DESIGN.md)
 - [测试和运行边界](docs/VERIFICATION.md)
 - [接口与网页集成](docs/INTEGRATION.md)

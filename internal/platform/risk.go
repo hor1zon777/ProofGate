@@ -205,10 +205,7 @@ func dataString(m map[string]any, k string) string { v, _ := m[k].(string); retu
 
 func event(t *sql.Tx, s site, action, id, stage, rule, level string, ms int64, device string) error {
 	now := stamp()
-	_, e := t.Exec("INSERT INTO events(at,site,action,version,flow,stage,reason,risk,ms,device) VALUES(?,?,?,?,?,?,?,?,?,?)", now, s.ID, action, s.Version, id, stage, rule, level, ms, device)
-	if e != nil {
-		return e
-	}
-	_, e = t.Exec(`INSERT INTO metrics VALUES(?,?,?,?,?,?,1) ON CONFLICT(hour,site,action,version,stage,reason) DO UPDATE SET total=total+1`, now/3600*3600, s.ID, action, s.Version, stage, rule)
+	_, e := t.Exec(`INSERT INTO events(id,at,site,action,version,flow,stage,reason,risk,ms,device)
+ VALUES(max(coalesce((SELECT max(id) FROM events),0),CAST((SELECT value FROM meta WHERE name='rollup') AS INTEGER))+1,?,?,?,?,?,?,?,?,?,?)`, now, s.ID, action, s.Version, id, stage, rule, level, ms, device)
 	return e
 }

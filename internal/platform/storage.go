@@ -76,6 +76,10 @@ func openDB(path string, init bool) (*database, error) {
 	if e = checkSchema(w); e != nil {
 		return nil, e
 	}
+	// v1.0 wrote every metric inline. Mark those rows as already counted.
+	if _, e = w.Exec("INSERT OR IGNORE INTO meta(name,value) SELECT 'rollup',coalesce(max(id),0) FROM events"); e != nil {
+		return nil, e
+	}
 	db.read, e = sql.Open("sqlite", dbURL(path, true))
 	if e != nil {
 		return nil, e
@@ -137,7 +141,10 @@ func (db *database) meta(name string) (string, error) {
 	return s, e
 }
 func (db *database) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	return db.timedTx(ctx, 5*time.Second, fn)
+}
+func (db *database) timedTx(ctx context.Context, budget time.Duration, fn func(*sql.Tx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	t, e := db.write.BeginTx(ctx, nil)
 	if e != nil {
@@ -155,10 +162,13 @@ func audit(t *sql.Tx, actor, site, action string, details any) error {
 }
 func (a *App) cleanup(ctx context.Context) {
 	now := stamp()
+	if e := a.maintainHistory(ctx, now); e != nil && ctx.Err() == nil {
+		report(e)
+	}
 	// Bound work per tick. Long-term reports use aggregates, not raw events.
 	for table, cutoff := range map[string]string{
 		"sessions": "expires", "invites": "expires", "buckets": "expires", "bans": "until_at",
-		"events": "at+2592000", "feedback": "at+2592000", "flows": "created+2592000", "metrics": "hour+31536000",
+		"feedback": "at+2592000", "flows": "created+2592000", "metrics": "hour+31536000",
 	} {
 		filter, offset, _ := strings.Cut(cutoff, "+")
 		if offset != "" {

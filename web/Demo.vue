@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { VERSION } from './version'
 import { computed, ref, onBeforeUnmount, onMounted, nextTick, watch } from 'vue'
 import {
   ArrowUpRight,
@@ -355,7 +356,7 @@ onBeforeUnmount(() => {
       <div class="demo-bottom spread">
         <span>
           PowCaptcha
-          <span class="version">v1.0</span>
+          <span class="version">{{ VERSION }}</span>
         </span>
         <a class="row" href="#guide">
           <CodeXml />

@@ -110,7 +110,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\POW_SECRET }
 }
 ```
 
-`completed` 表示业务完成。`abuse` 和 `legitimate` 表示已复核的滥用或正常结果，同一操作只能有一个复核结论。相同事件 ID 和相同内容可安全重试。新的结果要使用新的事件 ID。在明细清理前回传，默认保存 30 天。
+`completed` 表示业务完成。`abuse` 和 `legitimate` 表示已复核的滥用或正常结果，同一操作只能有一个复核结论。相同事件 ID 和相同内容可安全重试。新的结果要使用新的事件 ID。在操作记录清理前回传，保留 30 天。在线事件日志可单独配置保留期。
 
 ### 常见返回码
 

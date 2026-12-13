@@ -19,16 +19,18 @@ import (
 )
 
 type plan struct {
-	Enabled bool   `json:"enabled"`
-	Zone    string `json:"zone"`
-	Hour    int    `json:"hour"`
-	Every   int    `json:"every"`
-	Daily   int    `json:"daily"`
-	Weekly  int    `json:"weekly"`
-	Since   int64  `json:"since"`
+	Enabled     bool   `json:"enabled"`
+	Zone        string `json:"zone"`
+	Hour        int    `json:"hour"`
+	Every       int    `json:"every"`
+	Daily       int    `json:"daily"`
+	Weekly      int    `json:"weekly"`
+	Since       int64  `json:"since"`
+	EventDays   int    `json:"eventDays"`
+	ArchiveLogs bool   `json:"archiveLogs"`
 }
 
-func defaultPlan() plan { return plan{true, "Asia/Shanghai", 3, 24, 7, 4, stamp()} }
+func defaultPlan() plan { return plan{true, "Asia/Shanghai", 3, 24, 7, 4, stamp(), 30, false} }
 func (p plan) window(now time.Time) (last, next int64, err error) {
 	if p.Hour < 0 || p.Hour > 23 || p.Every != 24 && p.Every != 12 && p.Every != 6 && p.Every != 1 || p.Daily < 1 || p.Daily > 60 || p.Weekly < 0 || p.Weekly > 52 || len(p.Zone) > 64 || p.Zone == "" {
 		return 0, 0, invalid("计划时间或保留数量无效")
@@ -55,7 +57,11 @@ func (a *App) plan() (plan, error) {
 	if e != nil {
 		return plan{}, e
 	}
-	return jsonValue[plan](s)
+	p, e := jsonValue[plan](s)
+	if p.EventDays == 0 {
+		p.EventDays = 30
+	}
+	return p, e
 }
 
 type job struct {
@@ -303,7 +309,7 @@ func (a *App) backups(w http.ResponseWriter, r *http.Request, p principal) (any,
 	if e = a.db.read.QueryRow("SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()").Scan(&size); e != nil {
 		return nil, e
 	}
-	return object{"instance": a.instance, "plan": cfg, "items": list, "job": curr, "history": recent, "next": next, "last": a.lastAuto(), "overdue": cfg.Enabled && last > cfg.Since && last > a.lastAuto() && stamp() > last+600, "free": space, "size": size, "replica": a.Replica != ""}, nil
+	return object{"capacity": a.capacity(size, space), "instance": a.instance, "plan": cfg, "items": list, "job": curr, "history": recent, "next": next, "last": a.lastAuto(), "overdue": cfg.Enabled && last > cfg.Since && last > a.lastAuto() && stamp() > last+600, "free": space, "size": size, "replica": a.Replica != ""}, nil
 }
 func (a *App) manualBackup(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
 	if !p.backup("create") {
@@ -326,6 +332,9 @@ func (a *App) setPlan(w http.ResponseWriter, r *http.Request, p principal) (any,
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
+	if b.EventDays < 7 || b.EventDays > 30 {
+		return nil, invalid("在线事件日志需保留 7 到 30 天")
+	}
 	if _, _, e := b.window(time.Now()); e != nil {
 		return nil, e
 	}
@@ -344,7 +353,7 @@ func (a *App) importBackup(w http.ResponseWriter, r *http.Request, p principal) 
 		return nil, denied
 	}
 	if r.ContentLength <= 0 || r.ContentLength > maxArchive {
-		return nil, invalid("请上传大小不超过 2 GiB 的加密备份包")
+		return nil, invalid("请上传大小不超过 64 GiB 的加密备份包")
 	}
 	if err = enough(a.Data, r.ContentLength*2); err != nil {
 		return nil, err

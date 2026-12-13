@@ -42,6 +42,7 @@ type App struct {
 	authSlots       chan struct{}
 	powSlots        chan struct{}
 	jobs            jobState
+	maintenanceInfo maintenanceStatus
 	health          healthWindow
 	journalMu       sync.Mutex
 	stop            context.CancelFunc
@@ -195,6 +196,22 @@ func (a *App) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stop = cancel
 	a.workers.Go(func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				a.mu.RLock()
+				if !a.maintaining.Load() {
+					report(a.db.aggregate(ctx))
+				}
+				a.mu.RUnlock()
+			}
+		}
+	})
+	a.workers.Go(func() {
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
 		for {
@@ -281,6 +298,17 @@ func (a *App) Handler() http.Handler {
 			p, e := a.auth(r)
 			if e != nil {
 				return nil, e
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/backups/") && r.Method == http.MethodPost {
+				// Only authenticated backup operators may start longer transfers.
+				if p.backup("list") {
+					ctrl := http.NewResponseController(w)
+					deadline := time.Now().Add(4 * time.Hour)
+					_ = ctrl.SetWriteDeadline(deadline)
+					if r.URL.Path == "/api/backups/import" && p.backup("import") {
+						_ = ctrl.SetReadDeadline(deadline)
+					}
+				}
 			}
 			return h(w, r, p)
 		})

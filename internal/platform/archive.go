@@ -20,8 +20,9 @@ import (
 const (
 	magic      = "PCBK0001"
 	blockSize  = 1 << 20
-	maxArchive = 2 << 30
-	maxPlain   = maxArchive - (1 << 20)
+	maxArchive = 64 << 30
+	// 28 bytes of authentication overhead per MiB plus an encrypted header.
+	maxPlain = maxArchive - (4 << 20)
 )
 
 var badArchive = problem(400, "invalid_backup", "备份损坏、密钥不匹配或版本不兼容")
@@ -63,13 +64,23 @@ func enough(dir string, size int64) error {
 	return nil
 }
 func snapshot(db *database, file string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	c, e := db.read.Conn(ctx)
 	if e != nil {
 		return e
 	}
 	defer c.Close()
+	// Keep the read snapshot stable under concurrent writes. Otherwise an
+	// online backup can restart at page one every time the source changes.
+	if _, e = c.ExecContext(ctx, "BEGIN"); e != nil {
+		return e
+	}
+	defer c.ExecContext(context.Background(), "ROLLBACK")
+	var pinned int
+	if e = c.QueryRowContext(ctx, "SELECT count(*) FROM meta").Scan(&pinned); e != nil {
+		return e
+	}
 	return c.Raw(func(driver any) error {
 		handle, ok := driver.(interface {
 			NewBackup(string) (*sqlite.Backup, error)
@@ -86,7 +97,7 @@ func snapshot(db *database, file string) error {
 				_ = b.Finish()
 				return ctx.Err()
 			}
-			more, err := b.Step(128)
+			more, err := b.Step(512)
 			if err != nil {
 				_ = b.Finish()
 				return err
@@ -161,6 +172,7 @@ func transferChunks(out io.Writer, in io.Reader, header envelope, box []byte, wr
 	aad := make([]byte, 40)
 	copy(aad, hash[:])
 	buf := make([]byte, blockSize+c.Overhead())
+	encoded := make([]byte, 0, cap(buf))
 	var i uint64
 	for left := header.Info.Size; left > 0; i++ {
 		binary.BigEndian.PutUint64(aad[32:], i)
@@ -171,13 +183,13 @@ func transferChunks(out io.Writer, in io.Reader, header envelope, box []byte, wr
 			if _, e = io.ReadFull(in, buf[:size]); e != nil {
 				return e
 			}
-			output = c.Seal(nil, nil, buf[:size], aad)
+			output = c.Seal(encoded[:0], nil, buf[:size], aad)
 		} else {
 			block := buf[:size+c.Overhead()]
 			if _, e = io.ReadFull(in, block); e != nil {
 				return badArchive
 			}
-			output, e = c.Open(nil, nil, block, aad)
+			output, e = c.Open(encoded[:0], nil, block, aad)
 			if e != nil {
 				return badArchive
 			}
@@ -307,7 +319,7 @@ func (a *App) createBackup(kind, note string) (archiveInfo, error) {
 		return info, e
 	}
 	if pages*size > maxPlain {
-		return info, errors.New("backup exceeds 2 GiB single file limit")
+		return info, errors.New("backup exceeds 64 GiB archive capacity")
 	}
 	if e := enough(a.Data, pages*size*3); e != nil {
 		return info, e
@@ -350,8 +362,14 @@ func (a *App) createBackup(kind, note string) (archiveInfo, error) {
 		return info, e
 	}
 	a.progress("解密回读并复检")
+	if e = os.Remove(raw); e != nil {
+		return info, e
+	}
 	check, e := a.probeArchive(tmp)
-	if e != nil || check != info {
+	if e != nil {
+		return info, e
+	}
+	if check != info {
 		return info, badArchive
 	}
 	if e = os.Rename(tmp, a.backupPath(info.ID)); e != nil {

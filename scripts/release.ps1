@@ -25,7 +25,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Linux build failed" }
 
     # Use an explicit allow-list. Do not package the current data directory.
-    $shared = @('README.md','DESIGN.md','THIRD_PARTY_NOTICES.txt','docs/INTEGRATION.md','docs/RECOVERY.md','docs/VERIFICATION.md','examples/site.mjs')
+    $shared = @('README.md','CHANGELOG.md','DESIGN.md','THIRD_PARTY_NOTICES.txt','docs/INTEGRATION.md','docs/RECOVERY.md','docs/VERIFICATION.md','examples/site.mjs')
     tar.exe -a -cf .\release\PowCaptcha-windows-amd64.zip Start-PowCaptcha.cmd bin/powcaptcha.exe @shared
     if ($LASTEXITCODE -ne 0) { throw "Windows archive failed" }
     tar.exe -czf .\release\PowCaptcha-linux-amd64.tar.gz bin/powcaptcha @shared

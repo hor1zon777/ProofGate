@@ -30,6 +30,8 @@ interface Plan {
   daily: number
   weekly: number
   since: number
+  eventDays: number
+  archiveLogs: boolean
 }
 interface Item {
   id: string
@@ -57,6 +59,15 @@ interface Job {
   stage?: string
 }
 interface Data {
+  capacity: {
+    limit: number
+    reserve: number
+    wal: number
+    nearLimit: boolean
+    lowSpace: boolean
+    archiveError: boolean
+    archivedAt: number
+  }
   instance: string
   plan: Plan
   items: Item[]
@@ -191,21 +202,39 @@ async function submit() {
       await api('backups/plan', plan.value)
       result = '自动备份计划已更新'
     } else if (action === 'import') {
-      if (!upload.value || upload.value.size > 2 ** 31) {
-        error.value = '请选择有效的加密备份包，最大 2 GiB'
+      if (!upload.value || upload.value.size > 64 * 2 ** 30) {
+        error.value = '请选择有效的加密备份包，最大 64 GiB'
         return
       }
       await api('backups/import', upload.value)
       result = '已导入并校验备份'
     } else if (action === 'export') {
-      const r = await response(endpoint, { code: code.value })
-      const href = URL.createObjectURL(await r.blob()),
-        link = document.createElement('a')
-      link.href = href
-      link.download = 'powcaptcha-' + id + '.pcbk'
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(href), 60000)
-      result = '已开始下载加密备份'
+      const filename = 'powcaptcha-' + id + '.pcbk'
+      const save = (
+        window as Window & {
+          showSaveFilePicker?: (o: { suggestedName: string }) => Promise<FileSystemFileHandle>
+        }
+      ).showSaveFilePicker
+      if (save) {
+        const handle = await save.call(window, { suggestedName: filename })
+        const r = await response(endpoint, { code: code.value })
+        if (!r.body) throw new Error('无法读取备份')
+        await r.body.pipeTo(await handle.createWritable())
+        result = '备份已保存到所选文件'
+      } else {
+        if ((current.value?.size || 0) > 512 * 2 ** 20) {
+          error.value = '此浏览器不支持流式保存大文件，请使用桌面版 Chrome 或 Edge，或从服务器复制加密包。'
+          return
+        }
+        const r = await response(endpoint, { code: code.value })
+        const href = URL.createObjectURL(await r.blob()),
+          link = document.createElement('a')
+        link.href = href
+        link.download = filename
+        link.click()
+        window.setTimeout(() => URL.revokeObjectURL(href), 60000)
+        result = '已开始下载加密备份'
+      }
     } else if (action === 'restore') {
       running.value = await api<Job>(endpoint, {
         code: code.value,
@@ -225,6 +254,7 @@ async function submit() {
     feedback.value = result
     await load()
   } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return
     error.value = errorText(e)
   } finally {
     working.value = false
@@ -303,8 +333,22 @@ function doNow(action: string, item: Item) {
             {{ size(data.free) }}
             <small>可用</small>
           </strong>
-          <p>主库 {{ size(data.size) }} · 共 {{ data.items.length }} 份备份</p>
+          <p>
+            主库 {{ size(data.size) }} · WAL {{ size(data.capacity.wal) }} · {{ data.items.length }} 份备份
+          </p>
+          <p>建议预留 {{ size(data.capacity.reserve) }} 备份空间</p>
         </section>
+      </div>
+      <div
+        class="notice warn"
+        v-if="data.capacity.nearLimit || data.capacity.lowSpace || data.capacity.archiveError"
+      >
+        <CircleAlert />
+        <span>
+          {{ data.capacity.lowSpace ? '备份工作空间不足，请释放磁盘空间。' : '' }}
+          {{ data.capacity.nearLimit ? '主库已达到备份容量上限的 80%，请提前规划归档。' : '' }}
+          {{ data.capacity.archiveError ? '日志归档或清理未完成，请检查磁盘与服务日志。' : '' }}
+        </span>
       </div>
       <div
         v-if="data.overdue || data.job.status === 'failed' || latest?.replica === 'failed'"
@@ -521,6 +565,18 @@ function doNow(action: string, item: Item) {
             <input v-model.number="plan.weekly" type="number" min="0" max="52" required />
           </label>
         </div>
+        <label class="field">
+          在线验证日志保留天数（7 到 30）
+          <input type="number" v-model.number="plan.eventDays" min="7" max="30" required />
+          <small>缩短后将在下次清理时移除超期事件。业务反馈仍保留 30 天。</small>
+        </label>
+        <label class="check-line">
+          <input type="checkbox" v-model="plan.archiveLogs" />
+          清理前按 UTC 月份归档到本机 logs 目录
+        </label>
+        <p v-if="plan.archiveLogs" class="notice warn">
+          归档为独立 SQLite 文件，需单独设置磁盘保护、备份和清理。不随主库恢复。
+        </p>
         <p class="notice">
           以基准时间为锚点按设定间隔重复。重启会补做一次错过的备份。自动清理仅影响未锁定的本机自动备份。
         </p>
@@ -538,7 +594,7 @@ function doNow(action: string, item: Item) {
           仅接受当前实例生成的加密包。导入时会先解密校验，不会切换数据库。
         </p>
         <label class="field">
-          选择 .pcbk 文件（最大 2 GiB）
+          选择 .pcbk 文件（最大 64 GiB）
           <input type="file" accept=".pcbk" required @change="pick" />
         </label>
       </template>
