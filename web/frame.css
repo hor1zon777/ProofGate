@@ -1,3 +1,5 @@
+@import './motion.css';
+
 * {
   box-sizing: border-box;
 }
@@ -10,6 +12,7 @@
   --box: #b1bbcb;
   --primary: #345bf1;
   --green: #009574;
+  --error: #c23947;
 }
 :root.dark {
   --text: #f7f9ff;
@@ -19,6 +22,7 @@
   --box: #788ba6;
   --primary: #8ca7ff;
   --green: #4bddba;
+  --error: #ff9585;
 }
 body {
   margin: 0;
@@ -38,13 +42,24 @@ body {
   background: var(--bg);
   font: inherit;
   color: var(--text);
+  transition:
+    border-color var(--fast),
+    background-color var(--settle),
+    color var(--fast);
 }
 .widget:disabled {
   opacity: 1;
   cursor: default;
 }
-.widget:enabled:hover .selector {
+.widget:enabled:hover,
+.widget:where(:enabled:hover) .selector {
   border-color: var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .widget:enabled:active .selector {
+    scale: 0.88;
+    transition-duration: 70ms;
+  }
 }
 .widget:focus-visible {
   outline: 3px solid var(--primary);
@@ -58,11 +73,16 @@ body {
   place-items: center;
   border-radius: 6px;
   border: 2px solid var(--box);
-  transition: 0.2s;
+  position: relative;
+  transition:
+    border-color var(--fast),
+    background-color var(--fast),
+    border-radius var(--settle) var(--ease-out),
+    scale var(--fast) var(--ease-out);
 }
 .selector svg {
   display: none;
-  width: 20px;
+  width: 100%;
 }
 .caption {
   display: grid;
@@ -74,6 +94,7 @@ body {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.2px;
+  transition: color var(--fast);
 }
 small {
   font-size: 11px;
@@ -96,37 +117,52 @@ small {
   font: 600 10px Arial;
   letter-spacing: -0.2px;
 }
-.widget[data-state='working'] .selector,
-.widget:disabled:not([data-state='solved']) .selector {
+.widget:is([data-state='issuing'], [data-state='working'], [data-state='solving']) .selector {
+  border-color: transparent;
+  border-radius: 50%;
+}
+.widget:is([data-state='issuing'], [data-state='working'], [data-state='solving']) .selector::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
   border: 3px solid var(--line);
   border-top-color: var(--primary);
   border-radius: 50%;
   animation: spin 0.75s linear infinite;
+}
+[data-state='paused'] .selector::before {
+  content: '';
+  width: 4px;
+  height: 11px;
+  border-inline: 3px solid var(--muted);
 }
 [data-state='solved'] .selector {
   border-color: var(--green);
   background: var(--green);
   border-radius: 50%;
   color: var(--bg);
+  animation: confirm 280ms var(--ease-out);
 }
 [data-state='solved'] .selector svg {
   display: block;
+}
+[data-state='solved'] .selector path {
+  stroke-dasharray: 1;
+  animation: draw-check 200ms 60ms var(--ease-out) backwards;
 }
 [data-state='solved'] b {
   color: var(--green);
 }
 [data-state='error'] b {
-  color: #e46a49;
+  color: var(--error);
 }
-@media (prefers-reduced-motion: reduce) {
-  .widget .selector {
-    animation: none !important;
-  }
+[data-state='error'] .selector {
+  border-color: var(--error);
 }
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+[data-state='error'] .caption,
+[data-state='confirm'] .caption,
+[data-state='solved'] .caption {
+  animation: rise var(--settle) var(--ease-out);
 }
 @media (max-width: 280px) {
   .widget {

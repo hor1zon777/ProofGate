@@ -15,6 +15,7 @@ const lines = [
 ] as const
 const muted = ref<string[]>([])
 const canvas = ref<HTMLElement>()
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let chart: ECharts | undefined, resize: ResizeObserver
 function draw() {
   if (!chart) return
@@ -22,10 +23,13 @@ function draw() {
   const displayed = lines.filter((l) => !muted.value.includes(l.key))
   chart.setOption(
     {
+      animation: !reducedMotion.matches,
       animationDuration: 300,
       animationDurationUpdate: 180,
+      animationEasingUpdate: 'cubicOut',
       grid: { top: 12, bottom: 30, left: 36, right: 18 },
       tooltip: {
+        transitionDuration: reducedMotion.matches ? 0 : 0.12,
         trigger: 'axis',
         confine: true,
         backgroundColor: '#15213b',
@@ -69,6 +73,7 @@ function draw() {
         splitLine: { lineStyle: { color: '#e7ebf3', type: 'dashed' } },
       },
       series: displayed.map((s) => ({
+        id: s.key,
         name: s.label,
         type: 'line',
         smooth: 0.15,
@@ -89,7 +94,7 @@ function draw() {
             : undefined,
       })),
     },
-    true,
+    { replaceMerge: ['series'] },
   )
 }
 function toggle(k: string) {
@@ -98,6 +103,7 @@ function toggle(k: string) {
   draw()
 }
 onMounted(() => {
+  reducedMotion.addEventListener('change', draw)
   chart = init(canvas.value!)
   resize = new ResizeObserver(() => {
     chart?.resize()
@@ -108,6 +114,7 @@ onMounted(() => {
 })
 watch(() => props.points, draw)
 onBeforeUnmount(() => {
+  reducedMotion.removeEventListener('change', draw)
   resize?.disconnect()
   chart?.dispose()
   chart = undefined
@@ -152,6 +159,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   color: var(--gray);
   font-size: 12px;
+  transition: opacity var(--fast);
 }
 .legend button.off {
   opacity: 0.4;

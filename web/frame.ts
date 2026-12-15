@@ -19,7 +19,15 @@ scheme.addEventListener('change', paint)
 paint()
 if (params.get('size') === 'compact') document.documentElement.classList.add('compact')
 let pending: Challenge | undefined
-root.innerHTML = `<button type="button" class="widget"><span class="selector"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"><path d="m5 12 4 4 10-10"/></svg></span><span class="caption" aria-live="polite"><b></b><small></small></span><span class="emblem"><img src="/mark.svg" alt=""/><strong>ProofGate</strong></span></button>`
+root.innerHTML = `<button type="button" class="widget">
+  <span class="selector" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6">
+      <path pathLength="1" d="m5 12 4 4 10-10"/>
+    </svg>
+  </span>
+  <span class="caption" aria-live="polite"><b></b><small></small></span>
+  <span class="emblem"><img src="/mark.svg" alt=""/><strong>ProofGate</strong></span>
+</button>`
 const button = root.querySelector('button')!
 if (site) {
   void fetch('/v1/appearance/' + encodeURIComponent(site), { credentials: 'omit' })

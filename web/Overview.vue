@@ -251,7 +251,7 @@ function resetFilters() {
               <div class="bar">
                 <div
                   :style="{
-                    width: (counts.issued ? (counts[s] / counts.issued) * 100 : 0) + '%',
+                    '--ratio': counts.issued ? counts[s] / counts.issued : 0,
                     background: ['#315af1', '#6186ff', '#36b8c4', '#13b293'][i],
                   }"
                 ></div>
@@ -493,7 +493,12 @@ function resetFilters() {
 .bar div {
   height: 100%;
   border-radius: 5px;
-  transition: 0.3s;
+  transform-origin: left;
+  transform: scaleX(var(--ratio));
+  transition: transform 300ms var(--ease-out);
+  @starting-style {
+    transform: scaleX(0);
+  }
 }
 .foot-note {
   margin: 0 23px 18px;

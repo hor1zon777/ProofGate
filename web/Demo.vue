@@ -31,7 +31,7 @@ const mode = ref<keyof typeof modes>('click')
 const lang = ref<'zh-CN' | 'en'>('zh-CN')
 const compact = ref(false)
 const trigger = ref<HTMLButtonElement>()
-const waiting = ref(false)
+const phase = ref<Update['phase']>('ready')
 const auto = computed(() => mode.value !== 'click'),
   dark = ref(false),
   stage = ref(0),
@@ -41,7 +41,8 @@ const timings = ref<(number | null)[]>([null, null, null, null])
 const error = ref(''),
   tokenReady = ref(false)
 const logview = ref<HTMLElement>()
-const logs = ref<{ at: string; type: string; text: string }[]>([])
+const logs = ref<{ id: number; at: string; type: string; text: string }[]>([])
+let logId = 0
 const steps = [
   ['签发挑战', '服务端生成带签名的计算任务'],
   ['计算工作量证明', '浏览器在独立线程中求解'],
@@ -53,8 +54,33 @@ let widget: Widget | undefined,
   action = 0,
   clock = 0
 const elapsed = computed(() => timings.value.reduce<number>((a, b) => a + (b || 0), 0))
+const running = computed(() => checking.value || ['issuing', 'working', 'solving'].includes(phase.value))
+const status = computed(() => {
+  if (error.value) return '未通过'
+  if (complete.value) return '验证通过'
+  if (phase.value === 'paused') return '已暂停'
+  if (phase.value === 'confirm') return '等待确认'
+  if (phase.value === 'cancelled') return '已取消'
+  if (running.value) return '验证中'
+  return tokenReady.value ? '等待提交' : '等待验证'
+})
+const hint = computed(() => {
+  if (checking.value) return '正在进行服务端复验…'
+  if (phase.value === 'confirm') return '请在验证框中确认，继续完成计算。'
+  if (phase.value === 'paused') return '计算已暂停，返回页面后自动继续。'
+  if (running.value) return '正在验证，请稍候…'
+  if (tokenReady.value) return '计算已完成，点击「提交验证」核销票据。'
+  if (mode.value === 'button') return '点击「验证并提交」启动计算。'
+  if (phase.value === 'cancelled' || !auto.value) return '点击预览中的验证框，开始本机计算。'
+  return '组件会自动开始计算并提交验证。'
+})
 function log(type: string, text: string) {
-  logs.value.push({ at: new Date().toLocaleTimeString('zh-CN', { hour12: false }), type, text })
+  logs.value.push({
+    id: ++logId,
+    at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    type,
+    text,
+  })
   if (logs.value.length > 60) logs.value.shift()
   void nextTick(() => {
     if (logview.value) logview.value.scrollTop = logview.value.scrollHeight
@@ -64,7 +90,7 @@ function init() {
   action++
   widget?.destroy()
   error.value = ''
-  waiting.value = false
+  phase.value = 'ready'
   stage.value = 0
   complete.value = checking.value = tokenReady.value = false
   timings.value = [null, null, null, null]
@@ -87,7 +113,7 @@ function init() {
 function update(e: Update) {
   const ms = Math.round(performance.now() - clock)
   clock = performance.now()
-  waiting.value = e.phase === 'confirm'
+  phase.value = e.phase
   switch (e.phase) {
     case 'confirm':
       log('INFO', '当前操作需要点击确认。')
@@ -112,6 +138,7 @@ function update(e: Update) {
       break
     case 'cancelled':
       stage.value = 0
+      timings.value = [null, null, null, null]
       log('INFO', '计算已取消')
       break
     case 'solving':
@@ -222,7 +249,7 @@ onBeforeUnmount(() => {
       </a>
     </div>
   </header>
-  <main class="demo-width playground">
+  <main class="demo-width playground" :key="String(guide)">
     <template v-if="!guide">
       <div class="welcome spread">
         <div>
@@ -243,10 +270,22 @@ onBeforeUnmount(() => {
             </h2>
             <div class="row">
               <div class="segment themes">
-                <button title="浅色主题" aria-label="浅色主题" :class="{ on: !dark }" @click="dark = false">
+                <button
+                  title="浅色主题"
+                  aria-label="浅色主题"
+                  :aria-pressed="!dark"
+                  :class="{ on: !dark }"
+                  @click="dark = false"
+                >
                   <Sun />
                 </button>
-                <button title="深色主题" aria-label="深色主题" :class="{ on: dark }" @click="dark = true">
+                <button
+                  title="深色主题"
+                  aria-label="深色主题"
+                  :aria-pressed="dark"
+                  :class="{ on: dark }"
+                  @click="dark = true"
+                >
                   <Moon />
                 </button>
               </div>
@@ -289,7 +328,13 @@ onBeforeUnmount(() => {
             <div class="spread wrap">
               <span>交互方式</span>
               <div class="segment wrap">
-                <button v-for="(label, k) in modes" :key="k" :class="{ on: mode === k }" @click="mode = k">
+                <button
+                  v-for="(label, k) in modes"
+                  :key="k"
+                  :aria-pressed="mode === k"
+                  :class="{ on: mode === k }"
+                  @click="mode = k"
+                >
                   {{ label }}
                 </button>
               </div>
@@ -317,17 +362,7 @@ onBeforeUnmount(() => {
             </h2>
             <span :class="['pill', error ? 'danger' : complete ? 'good' : stage ? 'blue' : '']">
               <span class="dot"></span>
-              {{
-                error
-                  ? '未通过'
-                  : complete
-                    ? '验证通过'
-                    : stage === 4 && !checking
-                      ? '等待提交'
-                      : stage
-                        ? '验证中'
-                        : '等待验证'
-              }}
+              {{ status }}
             </span>
           </div>
           <ol>
@@ -342,17 +377,16 @@ onBeforeUnmount(() => {
             >
               <span class="number">
                 <Check v-if="stage > i + 1" />
-                <LoaderCircle
-                  class="spin"
-                  v-else-if="!error && stage === i + 1 && (stage !== 4 || checking)"
-                />
+                <LoaderCircle class="spin" v-else-if="running && stage === i + 1" />
                 <template v-else>{{ i + 1 }}</template>
               </span>
               <div>
                 <b>{{ s[0] }}</b>
                 <p>{{ s[1] }}</p>
               </div>
-              <span class="mono time">{{ timings[i] !== null ? timings[i] + ' ms' : '—' }}</span>
+              <span class="mono time" :class="{ measured: timings[i] !== null }">
+                {{ timings[i] !== null ? timings[i] + ' ms' : '—' }}
+              </span>
             </li>
           </ol>
           <div class="flow-result" aria-live="polite">
@@ -366,17 +400,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-else class="notice">
               <Info />
-              {{
-                stage === 4
-                  ? '计算已完成，点击「提交验证」核销票据。'
-                  : auto
-                    ? waiting
-                      ? '请在验证框中确认，继续完成计算。'
-                      : mode === 'button'
-                        ? '点击「验证并提交」启动计算。'
-                        : '组件会自动开始计算并提交验证。'
-                    : '点击预览中的验证框，开始本机计算。'
-              }}
+              {{ hint }}
             </div>
           </div>
         </section>
@@ -394,7 +418,7 @@ onBeforeUnmount(() => {
         </div>
         <div ref="logview" class="log-view" aria-live="polite">
           <p v-if="!logs.length">暂无日志</p>
-          <div v-for="(entry, i) in logs" :key="i" class="log-row">
+          <div v-for="entry in logs" :key="entry.id" class="log-row">
             <span class="mono">{{ entry.at }}</span>
             <strong class="mono" :data-type="entry.type">{{ entry.type }}</strong>
             <span>{{ entry.text }}</span>
@@ -436,11 +460,13 @@ onBeforeUnmount(() => {
   height: 70px;
 }
 .demo-nav nav {
+  --tab-gap: 34px;
+  position: relative;
   display: flex;
   align-self: stretch;
   align-items: center;
   height: 70px;
-  gap: 34px;
+  gap: var(--tab-gap);
   margin-left: 47px;
 }
 .demo-nav nav a {
@@ -449,7 +475,7 @@ onBeforeUnmount(() => {
   align-items: center;
   font-weight: 500;
   color: #606f87;
-  position: relative;
+  transition: color var(--fast);
   white-space: nowrap;
 }
 .demo-nav nav a:hover {
@@ -460,7 +486,7 @@ onBeforeUnmount(() => {
   color: var(--primary);
   font-weight: 600;
 }
-.demo-nav nav a.selected:after {
+.demo-nav nav::after {
   content: '';
   height: 3px;
   border-radius: 2px 2px 0 0;
@@ -468,11 +494,16 @@ onBeforeUnmount(() => {
   position: absolute;
   bottom: 0;
   left: 0;
-  right: 0;
+  width: calc((100% - var(--tab-gap)) / 2);
+  transition: transform var(--settle) var(--ease-out);
+}
+.demo-nav nav:has(a:last-child.selected)::after {
+  transform: translateX(calc(100% + var(--tab-gap)));
 }
 .playground {
   padding-top: 36px;
   padding-bottom: 32px;
+  animation: rise var(--settle) var(--ease-out);
 }
 .welcome {
   margin-bottom: 26px;
@@ -522,9 +553,31 @@ onBeforeUnmount(() => {
   width: 19px;
   height: 19px;
 }
+.themes {
+  --item-width: 33px;
+  position: relative;
+}
+.themes::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: var(--item-width);
+  background: white;
+  border-radius: 7px;
+  box-shadow: 0 1px 4px #25324a20;
+  transition: transform var(--settle) var(--ease-out);
+}
+.themes:has(button:last-child.on)::before {
+  transform: translateX(calc(100% + 3px));
+}
 .themes button {
-  width: 33px;
+  position: relative;
+  width: var(--item-width);
   padding: 0;
+}
+.themes button.on {
+  box-shadow: none;
+  background: transparent;
 }
 .preview .card-head > .row {
   gap: 12px;
@@ -544,16 +597,27 @@ onBeforeUnmount(() => {
   background-position: center;
   padding: 40px 20px;
   min-height: 280px;
-  transition: background-color 0.2s;
+  isolation: isolate;
 }
 .stage.dark .iframe-host {
   color: #dce6fd;
 }
-.stage.dark {
+.stage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0;
+  background-size: inherit;
+  background-position: inherit;
   background-color: #111e37;
   background-image:
     radial-gradient(#304162 1px, transparent 1px),
     radial-gradient(ellipse at center, #1c3152 0%, #111e37 75%);
+  transition: opacity var(--settle) ease;
+}
+.stage.dark::before {
+  opacity: 1;
 }
 .demo-box {
   width: min(330px, 100%);
@@ -584,6 +648,9 @@ onBeforeUnmount(() => {
   box-shadow:
     0 8px 24px #1838840e,
     0 2px 5px #203a6a09;
+}
+.iframe-host iframe {
+  animation: appear var(--fast) ease-out;
 }
 .demo-box.compact {
   width: min(258px, 100%);
@@ -616,6 +683,13 @@ onBeforeUnmount(() => {
   padding: 22px 24px;
   flex: 1;
 }
+.flow .pill,
+.flow li .number {
+  transition:
+    color var(--fast),
+    border-color var(--fast),
+    background-color var(--fast);
+}
 .flow li {
   display: flex;
   gap: 15px;
@@ -636,7 +710,8 @@ onBeforeUnmount(() => {
     600 13px 'Segoe UI',
     sans-serif;
 }
-.flow li:not(:last-child):before {
+.flow li:not(:last-child)::before,
+.flow li:not(:last-child)::after {
   content: '';
   position: absolute;
   top: 36px;
@@ -645,8 +720,14 @@ onBeforeUnmount(() => {
   width: 1px;
   background: #e0e6f1;
 }
-.flow li.done:not(:last-child):before {
-  background: #8adac9;
+.flow li:not(:last-child)::after {
+  background: #47c5a6;
+  transform-origin: top;
+  transform: scaleY(0);
+  transition: transform var(--settle) var(--ease-out);
+}
+.flow li.done:not(:last-child)::after {
+  transform: scaleY(1);
 }
 .flow li.active .number {
   background: #eaf0ff;
@@ -657,6 +738,7 @@ onBeforeUnmount(() => {
   background: #ddf8ee;
   border-color: #bbefdd;
   color: var(--green);
+  animation: confirm var(--settle) var(--ease-out);
 }
 .flow li.failed .number {
   background: #fff0f1;
@@ -676,6 +758,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   margin-top: 4px;
   white-space: nowrap;
+}
+.flow li .time.measured {
+  animation: rise var(--settle) var(--ease-out);
 }
 .flow-result {
   padding: 0 23px 20px;
@@ -721,6 +806,9 @@ onBeforeUnmount(() => {
   color: #a5b3c9;
   gap: 6px;
   font-size: 12px;
+  transition:
+    color var(--fast),
+    opacity var(--fast);
 }
 .terminal button svg {
   width: 14px;
@@ -737,6 +825,7 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 .log-row {
+  animation: appear var(--fast) ease-out;
   display: grid;
   gap: 16px;
   grid-template-columns: 64px 49px auto;
@@ -796,7 +885,7 @@ onBeforeUnmount(() => {
   }
   .demo-nav nav {
     margin-left: 22px;
-    gap: 16px;
+    --tab-gap: 16px;
   }
   .demo-width {
     padding-inline: 16px;
@@ -851,7 +940,7 @@ onBeforeUnmount(() => {
     left: 0;
     height: 42px;
     margin-left: 16px;
-    gap: 26px;
+    --tab-gap: 26px;
     font-size: 13px;
   }
   .demo-nav .btn {

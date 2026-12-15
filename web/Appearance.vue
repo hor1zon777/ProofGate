@@ -138,6 +138,9 @@ async function submit() {
   display: grid;
   place-items: center;
   border-radius: 12px;
+  transition:
+    background-color var(--settle),
+    color var(--settle);
 }
 .sample.dark {
   background: #131f39;
@@ -153,6 +156,10 @@ async function submit() {
   border-radius: 10px;
   padding: 0 16px;
   border: 1px solid;
+  transition:
+    background-color var(--settle),
+    width var(--settle) var(--ease-out),
+    min-height var(--settle) var(--ease-out);
 }
 .dark .preview {
   background: #202b41;

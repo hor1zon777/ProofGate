@@ -1,3 +1,5 @@
+@import './motion.css';
+
 * {
   box-sizing: border-box;
 }
@@ -187,8 +189,8 @@ select {
   font-weight: 400;
   font-size: 14px;
   transition:
-    box-shadow 0.15s,
-    border-color 0.15s;
+    box-shadow var(--fast),
+    border-color var(--fast);
 }
 input:not([type='checkbox']):not([type='radio']):not([type='range']),
 textarea {
@@ -250,8 +252,36 @@ textarea:disabled {
   color: #344359;
   border-radius: 8px;
   box-shadow: 0 1px 2px #0f1b3806;
-  transition: 0.18s ease;
+  transition:
+    background-color var(--fast),
+    border-color var(--fast),
+    color var(--fast),
+    box-shadow var(--fast),
+    opacity var(--fast),
+    transform var(--fast) var(--ease-out);
   white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.btn, .icon-btn, .segment button):enabled:active,
+  a.btn:active {
+    transform: scale(0.97);
+    transition-duration: 70ms;
+  }
+  .icon-btn:enabled:active {
+    transform: scale(0.91);
+  }
+  .btn .lucide-arrow-right,
+  .btn .lucide-arrow-up-right {
+    transition: transform var(--fast) var(--ease-out);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .btn:hover:not(:disabled) .lucide-arrow-right {
+    transform: translateX(3px);
+  }
+  .btn:hover:not(:disabled) .lucide-arrow-up-right {
+    transform: translate(2px, -2px);
+  }
 }
 .btn:hover:not(:disabled),
 .icon-btn:hover:not(:disabled) {
@@ -268,6 +298,7 @@ textarea:disabled {
 .btn.primary:hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--hover);
+  box-shadow: 0 4px 12px #2045cf33;
 }
 .btn.danger {
   color: var(--bad);
@@ -414,7 +445,11 @@ textarea:disabled {
   justify-content: center;
   gap: 6px;
   font-size: 13px;
-  transition: 0.15s;
+  transition:
+    background-color var(--fast),
+    box-shadow var(--fast),
+    color var(--fast),
+    transform var(--fast) var(--ease-out);
 }
 .segment button:hover {
   color: #283a5a;
@@ -469,16 +504,8 @@ textarea:disabled {
 .spin {
   animation: spin 1s linear infinite;
 }
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-    animation-duration: 0s !important;
-  }
+.notice:is(.good, .danger) {
+  animation: rise var(--settle) var(--ease-out);
 }
 @media (max-width: 600px) {
   h1 {

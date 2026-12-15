@@ -63,7 +63,9 @@ body:has(dialog[open]) {
   padding: 0 15px;
   margin: 3px 0;
   color: #52617a;
-  transition: 0.15s;
+  transition:
+    color var(--fast),
+    background-color var(--fast);
   border-radius: 8px;
   font-size: 14px;
   font-weight: 500;
@@ -89,6 +91,7 @@ body:has(dialog[open]) {
 }
 .console nav a.selected svg {
   stroke-width: 2.1;
+  animation: confirm var(--settle) var(--ease-out);
 }
 .side-bottom {
   margin: 0 14px;
@@ -167,6 +170,7 @@ body:has(dialog[open]) {
   color: #16a485;
 }
 .main {
+  animation: rise var(--settle) var(--ease-out);
   width: 100%;
   max-width: 1590px;
   margin: auto;
@@ -282,6 +286,9 @@ th {
 tr + tr td {
   border-top: 1px solid #edf1f6;
 }
+tbody tr {
+  transition: background-color var(--fast);
+}
 tbody tr:hover {
   background: #fafbff;
 }
@@ -355,9 +362,19 @@ dialog {
 dialog.large {
   width: min(700px, calc(100vw - 32px));
 }
+dialog[open] {
+  animation: dialog-in var(--settle) var(--ease-out);
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
 dialog::backdrop {
   background: #101c3566;
   backdrop-filter: blur(2px);
+  animation: appear var(--fast) ease-out;
 }
 dialog > header {
   position: sticky;
@@ -390,6 +407,21 @@ dialog > header {
 .toast.good svg {
   color: var(--green);
 }
+.toast-enter-active,
+.toast-leave-active {
+  transition:
+    opacity var(--fast),
+    transform var(--settle) var(--ease-out);
+}
+.toast-leave-active {
+  transition-duration: var(--fast);
+  pointer-events: none;
+}
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -10px);
+}
 .shade {
   display: none;
 }
@@ -402,7 +434,7 @@ dialog > header {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  transition: 0.2s;
+  transition: background-color var(--fast);
   flex: none;
 }
 .switch:before {
@@ -411,7 +443,7 @@ dialog > header {
   height: 15px;
   background: white;
   border-radius: 50%;
-  transition: 0.2s;
+  transition: transform var(--settle) var(--ease-out);
   box-shadow: 0 1px 2px #0c19482e;
 }
 .switch[aria-checked='true'] {
@@ -543,10 +575,15 @@ dialog > header {
   .console aside {
     width: 239px;
     transform: translateX(-100%);
-    transition: 0.2s;
+    visibility: hidden;
+    transition:
+      transform var(--settle) var(--ease-out),
+      visibility 0s var(--settle);
   }
   .console aside.open {
     transform: translateX(0);
+    visibility: visible;
+    transition-delay: 0s;
   }
   .console .mobile {
     display: inline-flex;
@@ -557,6 +594,14 @@ dialog > header {
     inset: 0;
     background: #14244277;
     z-index: 9;
+    transition: opacity var(--settle) ease;
+  }
+  .shade-enter-from,
+  .shade-leave-to {
+    opacity: 0;
+  }
+  .shade-leave-active {
+    pointer-events: none;
   }
   .crumb {
     margin-left: -7px;

@@ -149,6 +149,8 @@ async function copyKey() {
           <path d="m280 108 96 53v17l-96 53-96-53v-17z" fill="#1d4ef2" stroke="#a5caff" />
           <path d="m280 108 96 53-96 53-96-53z" fill="#edf6ff" />
           <path
+            class="art-check"
+            pathLength="1"
             d="m244 162 27 14 47-28"
             stroke="#315df1"
             stroke-width="12"
@@ -244,7 +246,8 @@ async function copyKey() {
           </label>
           <button class="btn primary big" :disabled="busy">
             下一步
-            <ArrowRight />
+            <LoaderCircle class="spin" v-if="busy" />
+            <ArrowRight v-else />
           </button>
         </form>
         <form v-else class="stack" @submit.prevent="submit">
@@ -368,6 +371,14 @@ async function copyKey() {
   margin-left: -4%;
   display: block;
   margin-bottom: 5%;
+  animation: rise 360ms var(--ease-out);
+}
+.art-check {
+  stroke-dasharray: 1;
+  animation: draw-check 320ms 160ms var(--ease-out) backwards;
+}
+.login-box form {
+  animation: rise var(--settle) var(--ease-out);
 }
 .art-inner h2 {
   font-size: clamp(23px, 2.15vw, 34px);

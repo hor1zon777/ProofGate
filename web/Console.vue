@@ -170,7 +170,9 @@ async function savePassword() {
   </div>
   <Auth v-else-if="!app.user || invitation" :key="invitation" :token="invitation" @done="loggedIn" />
   <div v-else class="console">
-    <button v-if="drawer" class="shade" aria-label="关闭侧栏" @click="drawer = false"></button>
+    <Transition name="shade">
+      <button v-if="drawer" class="shade" aria-label="关闭侧栏" @click="drawer = false"></button>
+    </Transition>
     <aside :class="{ open: drawer }">
       <div class="side-brand spread">
         <a class="brand" href="#dashboard">
@@ -182,7 +184,12 @@ async function savePassword() {
       <nav>
         <div v-for="m in menus" :key="m.id">
           <h3 v-if="m.group">{{ m.group }}</h3>
-          <a :href="'#' + m.id" :class="{ selected: current.id === m.id }" @click="drawer = false">
+          <a
+            :href="'#' + m.id"
+            :aria-current="current.id === m.id ? 'page' : undefined"
+            :class="{ selected: current.id === m.id }"
+            @click="drawer = false"
+          >
             <component :is="m.icon" />
             {{ m.title }}
             <span v-if="m.id === 'alerts' && app.alertCount" class="pill danger" style="margin-left: auto">
@@ -215,7 +222,12 @@ async function savePassword() {
     <div class="shell">
       <header class="topbar spread">
         <div class="crumb row">
-          <button class="icon-btn flat mobile" aria-label="展开侧栏" @click="drawer = true">
+          <button
+            class="icon-btn flat mobile"
+            aria-label="展开侧栏"
+            :aria-expanded="drawer"
+            @click="drawer = true"
+          >
             <PanelLeft />
           </button>
           <span class="console-root">控制台</span>
@@ -249,7 +261,7 @@ async function savePassword() {
           </button>
         </div>
       </header>
-      <main class="main" :key="app.refresh">
+      <main class="main" :key="current.id + ':' + app.refresh">
         <Overview v-if="current.id === 'dashboard'" />
         <Monitor v-else-if="current.id === 'monitor'" />
         <Analysis v-else-if="current.id === 'analysis'" />
@@ -312,9 +324,11 @@ async function savePassword() {
       </form>
     </Modal>
   </div>
-  <div v-if="toast" :class="['toast', toast.type]" role="status">
-    <CircleCheck v-if="toast.type === 'good'" />
-    <CircleAlert v-else />
-    {{ toast.text }}
-  </div>
+  <Transition name="toast">
+    <div v-if="toast" :class="['toast', toast.type]" role="status">
+      <CircleCheck v-if="toast.type === 'good'" />
+      <CircleAlert v-else />
+      {{ toast.text }}
+    </div>
+  </Transition>
 </template>
