@@ -109,7 +109,10 @@ export const app = reactive<{
   demo: boolean
   setup: boolean
   sdk?: { version: string; path: string; integrity?: string }
-  setupFile: boolean
+  adminOrigin: string
+  proxy: string
+  protected: boolean
+  recovery: boolean
   selected: string
   refresh: number
 }>({
@@ -119,7 +122,10 @@ export const app = reactive<{
   origin: location.origin,
   demo: false,
   setup: false,
-  setupFile: false,
+  adminOrigin: '',
+  proxy: '',
+  protected: false,
+  recovery: false,
   selected: '',
   refresh: 0,
 })
@@ -222,7 +228,10 @@ export async function loadSession() {
     user: User | null
     origin: string
     setup?: boolean
-    setupFile?: boolean
+    adminOrigin?: string
+    proxy?: string
+    protected?: boolean
+    recovery?: boolean
     demo: boolean
     maintenance?: boolean
     sdk?: { version: string; path: string; integrity?: string }
@@ -231,7 +240,10 @@ export async function loadSession() {
   app.sdk = data.sdk
   app.origin = data.origin
   app.setup = !!data.setup
-  app.setupFile = !!data.setupFile
+  app.adminOrigin = data.adminOrigin || ''
+  app.proxy = data.proxy || ''
+  app.protected = !!data.protected
+  app.recovery = !!data.recovery
   app.demo = data.demo
   if (data.user?.role !== 'backup' && data.user) {
     const result = await api<{ sites: Site[] }>('sites')

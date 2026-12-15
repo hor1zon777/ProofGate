@@ -40,6 +40,7 @@ func keyed(key []byte, text string) []byte {
 	h.Write([]byte(text))
 	return h.Sum(nil)
 }
+
 // This is a persistent cryptographic domain, not a display name. Changing it
 // would invalidate existing databases, TOTP enrollments and backup archives.
 func (a *App) key(purpose string) []byte { return keyed(a.master, "PowCaptcha/1/"+purpose) }
@@ -125,7 +126,8 @@ func localHost(host string) bool {
 	ip := net.ParseIP(host)
 	return (ip != nil && ip.IsLoopback()) || host == "localhost"
 }
-func validOrigin(s string) bool {
+func validOrigin(s string) bool { return checkOrigin(s, false) }
+func checkOrigin(s string, allowHTTP bool) bool {
 	u, e := url.Parse(s)
 	if e != nil || u.User != nil || u.Hostname() == "" || len(s) > 300 || s != u.Scheme+"://"+u.Host || s != strings.ToLower(s) {
 		return false
@@ -138,7 +140,7 @@ func validOrigin(s string) bool {
 			return false
 		}
 	}
-	return u.Scheme == "https" || u.Scheme == "http" && localHost(u.Hostname())
+	return u.Scheme == "https" || u.Scheme == "http" && (allowHTTP || localHost(u.Hostname()))
 }
 
 var originRE = regexp.MustCompile(`^https?://([a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(:[0-9]{1,5})?$`)

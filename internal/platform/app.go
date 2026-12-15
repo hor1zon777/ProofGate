@@ -3,9 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/hmac"
-	"database/sql"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -48,7 +46,6 @@ type App struct {
 	journalMu       sync.Mutex
 	stop            context.CancelFunc
 	workers         sync.WaitGroup
-	setupDigest     string
 }
 
 func Open(cfg Config) (*App, error) {
@@ -509,68 +506,6 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
 	}
 	http.ServeFileFS(w, r, a.Web, file)
-}
-
-func (a *App) Bootstrap(reset bool) (string, error) {
-	var count int
-	if e := a.db.read.QueryRow("SELECT count(*) FROM users").Scan(&count); e != nil {
-		return "", e
-	}
-	if count > 0 && !reset {
-		return "", nil
-	}
-	token := random(32)
-	e := a.db.tx(context.Background(), func(t *sql.Tx) error {
-		if reset {
-			if _, e := t.Exec("UPDATE users SET active=0; DELETE FROM sessions; DELETE FROM invites"); e != nil {
-				return e
-			}
-			if e := audit(t, "local", "", "owner.recovery", object{"disabled": count}); e != nil {
-				return e
-			}
-		}
-		if _, e := t.Exec("DELETE FROM invites WHERE role='owner'"); e != nil {
-			return e
-		}
-		name := "admin"
-		if count > 0 {
-			name = "owner_" + random(6)
-		}
-		_, e := t.Exec("INSERT INTO invites VALUES(?,?,?,'owner','','',?)", digest(token), random(16), name, stamp()+1800)
-		return e
-	})
-	if e != nil {
-		return "", e
-	}
-	return fmt.Sprintf("%s/admin#invite=%s", a.AdminOrigin, token), nil
-}
-
-// SaveSetup is only called during startup, before the listener is served.
-// The one-use URL must not appear in redirected service logs.
-func (a *App) SaveSetup(link string) (string, error) {
-	path := a.path("SETUP.txt")
-	if !strings.HasPrefix(link, a.AdminOrigin+"/admin#invite=") {
-		return "", errors.New("invalid setup URL")
-	}
-	content := "ProofGate / Administrator setup (valid for 30 minutes)\r\n\r\n" + link + "\r\n"
-	if old, e := os.ReadFile(path); e == nil && !strings.HasPrefix(string(old), "ProofGate / Administrator setup (valid for 30 minutes)") && !strings.HasPrefix(string(old), "PowCaptcha / Administrator setup (valid for 30 minutes)") {
-		return "", errors.New("SETUP.txt already exists")
-	}
-	if e := atomicFile(path, []byte(content)); e != nil {
-		return "", e
-	}
-	a.setupDigest = digest(content)
-	return path, nil
-}
-
-func (a *App) clearSetup() {
-	if a.setupDigest == "" {
-		return
-	}
-	path := a.path("SETUP.txt")
-	if raw, e := os.ReadFile(path); e == nil && digest(string(raw)) == a.setupDigest {
-		report(os.Remove(path))
-	}
 }
 
 func report(err error) {

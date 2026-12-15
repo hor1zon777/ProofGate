@@ -17,7 +17,6 @@ import (
 	"time"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
-	"github.com/pquerna/otp/totp"
 )
 
 const localOrigin = "http://127.0.0.1:8787"
@@ -131,22 +130,22 @@ func TestPoWExactlyOnce(t *testing.T) {
 	}
 }
 
-func owner(t *testing.T, a *App) *http.Cookie {
-	link, e := a.Bootstrap(false)
-	must(t, e)
-	_, token, ok := strings.Cut(link, "#invite=")
-	if !ok {
-		t.Fatal("missing first setup")
+func ownerFixture(t *testing.T, a *App) (*http.Cookie, string) {
+	t.Helper()
+	h, setup, err := a.Configure(Deployment{Demo: "auto", Fallback: localOrigin})
+	must(t, err)
+	if !setup {
+		t.Fatal("expected setup wizard")
 	}
-	result := parse[object](t, request(a, "POST", "/api/enroll", object{"token": token}, "", nil))
-	otp, e := totp.GenerateCode(result["secret"].(string), time.Now())
-	must(t, e)
-	w := request(a, "POST", "/api/register", object{"token": token, "password": random(24), "code": otp}, "", nil)
+	b := object{"origin": localOrigin, "name": "admin"}
+	secret := enrollSetup(t, h, localOrigin, b)
+	w := setupRequest(h, localOrigin, "/api/setup", b)
 	parse[object](t, w)
-	if request(a, "POST", "/api/enroll", object{"token": token}, "", nil).Code == 200 {
-		t.Fatal("invitation still active")
-	}
-	return w.Result().Cookies()[0]
+	return w.Result().Cookies()[0], secret
+}
+func owner(t *testing.T, a *App) *http.Cookie {
+	c, _ := ownerFixture(t, a)
+	return c
 }
 func TestSiteIntegration(t *testing.T) {
 	a := testApp(t)

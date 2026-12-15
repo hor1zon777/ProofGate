@@ -18,14 +18,21 @@ const props = defineProps<{ token: string }>()
 const emit = defineEmits<{ done: [] }>()
 const password = ref(''),
   code = ref(''),
-  name = ref(''),
+  name = ref(app.recovery ? '' : app.setup ? 'admin' : ''),
   visible = ref(false),
   busy = ref(false),
   error = ref(''),
   copied = ref(false)
-const invite = ref<{ secret: string; uri: string; name: string } | null>(null)
+const current = location.origin
+const adminOrigin = ref(app.adminOrigin || current)
+const origin = ref(app.origin || current)
+const proxy = ref(app.proxy)
+const setupPassword = ref('')
+const insecure =
+  location.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+const invite = ref<{ token?: string; secret: string; uri: string; name: string } | null>(null)
 onMounted(async () => {
-  if (!props.token) return
+  if (app.setup || !props.token) return
   busy.value = true
   try {
     invite.value = await api('enroll', { token: props.token })
@@ -36,12 +43,40 @@ onMounted(async () => {
     busy.value = false
   }
 })
+function back() {
+  invite.value = null
+  code.value = ''
+  error.value = ''
+  copied.value = false
+}
 async function submit() {
   busy.value = true
   error.value = ''
   try {
     const form = { password: password.value, code: code.value, name: name.value }
-    if (invite.value) await api('register', { ...form, token: props.token })
+    if (app.setup) {
+      const settings = {
+        name: name.value,
+        origin: origin.value,
+        adminOrigin: adminOrigin.value,
+        proxy: proxy.value,
+        setupPassword: setupPassword.value,
+      }
+      if (!invite.value) {
+        invite.value = await api('setup/enroll', settings)
+        return
+      }
+      const result = await api<{ redirect?: string }>('setup', {
+        ...form,
+        ...settings,
+        token: invite.value.token,
+      })
+      setupPassword.value = ''
+      if (result.redirect) {
+        location.replace(result.redirect)
+        return
+      }
+    } else if (invite.value) await api('register', { ...form, token: props.token })
     else await api('login', form)
     password.value = ''
     code.value = ''
@@ -147,33 +182,76 @@ async function copyKey() {
         </div>
         <div class="auth-icon"><LockKeyhole /></div>
         <div class="row wrap">
-          <h1>{{ invite ? '设置管理员账户' : app.setup ? '初始化控制台' : '登录控制台' }}</h1>
+          <h1>
+            {{
+              app.recovery
+                ? '恢复管理员'
+                : invite
+                  ? '设置管理员账户'
+                  : app.setup
+                    ? '初始化控制台'
+                    : '登录控制台'
+            }}
+          </h1>
           <VersionBadge />
         </div>
         <div role="alert" v-if="error" class="notice danger">
           <CircleAlert />
           {{ error }}
         </div>
-        <div v-if="props.token && !invite && busy" class="row muted">
+        <div v-if="!app.setup && props.token && !invite && busy" class="row muted">
           <LoaderCircle class="spin" />
           正在读取邀请信息
         </div>
-        <template v-else-if="app.setup && !invite">
-          <p>首次使用需要通过服务器生成的一次性链接创建管理员账户。</p>
-          <div class="setup-help stack">
-            <b>如何开始</b>
-            <p>
-              1.
-              {{
-                app.setupFile ? '打开服务数据目录中的 SETUP.txt 文件。' : '打开运行 ProofGate 的终端窗口。'
-              }}
-            </p>
-            <p>2. 打开一次性管理员初始化链接。链接有效期为 30 分钟。</p>
-            <p>3. 设置密码并绑定身份验证器。</p>
+        <form v-else-if="app.setup && !invite" class="stack" @submit.prevent="submit">
+          <p>第 1 步，共 2 步 · 确认访问地址与管理员账号</p>
+          <div v-if="app.recovery" class="notice danger">
+            完成后将停用所有旧账号并清除会话，请使用新的账号。
           </div>
-          <p class="small">未创建管理员时，重启服务可生成新链接。请勿公开分享链接或密钥。</p>
-        </template>
+          <div v-else-if="!app.protected" class="setup-help">
+            首位完成设置的人将获得管理员权限。安装期间请限制访问来源。
+          </div>
+          <div v-if="insecure" class="notice danger">
+            当前 HTTP 连接会明文传输密码和验证器密钥。公网部署请通过 HTTPS 访问，验证组件也需要安全连接。
+          </div>
+          <label class="field">
+            管理地址
+            <input v-model.trim="adminOrigin" type="url" required :readonly="!!app.adminOrigin" />
+            <span class="small">安装后仅允许已确认的地址。修改管理地址后请在新地址登录。</span>
+          </label>
+          <template v-if="!app.recovery">
+            <label class="field">
+              组件地址
+              <input type="url" v-model.trim="origin" :readonly="!!app.origin" required />
+              <span class="small">默认使用当前地址，独立域名请填写完整来源，不含路径。</span>
+            </label>
+            <label class="field">
+              可信反向代理 IP（可选）
+              <input
+                v-model.trim="proxy"
+                :readonly="!!app.proxy"
+                placeholder="直连留空，同机代理通常为 127.0.0.1"
+              />
+            </label>
+          </template>
+          <label class="field">
+            管理员账号
+            <input v-model.trim="name" autocomplete="username" required minlength="3" maxlength="40" />
+          </label>
+          <label v-if="app.protected" class="field">
+            安装密码
+            <input type="password" v-model="setupPassword" required autocomplete="off" />
+          </label>
+          <button class="btn primary big" :disabled="busy">
+            下一步
+            <ArrowRight />
+          </button>
+        </form>
         <form v-else class="stack" @submit.prevent="submit">
+          <button v-if="app.setup" type="button" class="link" @click="back">
+            <ArrowLeft />
+            第 2 步，共 2 步 · 返回修改配置
+          </button>
           <p v-if="invite">
             账号
             <strong>{{ name }}</strong>

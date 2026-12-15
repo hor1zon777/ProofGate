@@ -138,19 +138,21 @@ func addSite(t *sql.Tx, s site, actor string) error {
 	return audit(t, actor, s.ID, "site.created", s)
 }
 func (a *App) ensureDemo() error {
-	s, e := loadSite(a.db.read, demoID)
+	return a.db.tx(context.Background(), func(t *sql.Tx) error { return ensureDemoTx(t, a.Origin) })
+}
+func ensureDemoTx(t *sql.Tx, origin string) error {
+	s, e := loadSite(t, demoID)
 	if e == nil {
-		if !slices.Equal(s.Origins, []string{a.Origin}) {
-			_, e = a.db.write.Exec("UPDATE sites SET origins=?,version=version+1,updated=? WHERE id=?", asJSON([]string{a.Origin}), stamp(), demoID)
+		if !slices.Equal(s.Origins, []string{origin}) {
+			_, e = t.Exec("UPDATE sites SET origins=?,version=version+1,updated=? WHERE id=?", asJSON([]string{origin}), stamp(), demoID)
 		}
 		return e
 	}
 	if !errors.Is(e, notFound) {
 		return e
 	}
-	return a.db.tx(context.Background(), func(t *sql.Tx) error {
-		return addSite(t, site{ID: demoID, Name: "本地体验站", Origins: []string{a.Origin}, Actions: []string{"demo"}, Active: true, Policy: standard()}, "system")
-	})
+
+	return addSite(t, site{ID: demoID, Name: "本地体验站", Origins: []string{origin}, Actions: []string{"demo"}, Active: true, Policy: standard()}, "system")
 }
 
 func (a *App) sites(w http.ResponseWriter, r *http.Request, p principal) (any, error) {

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -25,17 +24,17 @@ func main() {
 }
 func run() error {
 	var cfg platform.Config
-	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
+	var opts platform.Deployment
+	addr := flag.String("addr", ":8787", "listen address")
 	flag.StringVar(&cfg.Data, "data", "data", "private data directory")
-	flag.StringVar(&cfg.Origin, "origin", "", "public widget origin (HTTPS in production)")
-	flag.StringVar(&cfg.AdminOrigin, "admin-origin", "", "separate HTTPS admin origin if configured")
-	flag.StringVar(&cfg.TrustedProxy, "proxy", "", "trusted reverse proxy IP (overwrite X-Real-IP and X-Forwarded-Proto)")
+	flag.StringVar(&opts.Origin, "origin", "", "public widget origin (HTTPS in production)")
+	flag.StringVar(&opts.AdminOrigin, "admin-origin", "", "separate HTTPS admin origin if configured")
+	flag.StringVar(&opts.Proxy, "proxy", "", "trusted reverse proxy IP (overwrite X-Real-IP and X-Forwarded-Proto)")
 	flag.StringVar(&cfg.Replica, "replica", "", "existing external directory for encrypted replicas")
 	cert := flag.String("cert", "", "TLS certificate path")
 	key := flag.String("key", "", "TLS key path")
-	demo := flag.String("demo", "auto", "auto (loopback only), on or off")
-	setupFile := flag.Bool("setup-file", false, "save the one-time setup link in the private data directory instead of stdout")
-	reset := flag.Bool("recover-owner", false, "disable all operator accounts and issue a fresh owner invitation")
+	flag.StringVar(&opts.Demo, "demo", "auto", "auto (loopback only), on or off")
+	flag.BoolVar(&opts.Recovery, "recover-owner", false, "open local owner recovery wizard and disable existing operators upon completion")
 	restore := flag.String("restore", "", "offline recovery from encrypted archive into NEW data directory")
 	master := flag.String("master-key", "", "existing 32-byte master key file, mandatory for offline recovery")
 	flag.Parse()
@@ -43,31 +42,28 @@ func run() error {
 		return platform.OfflineRestore(cfg.Data, *restore, *master)
 	}
 	cfg.MasterKey = *master
-	host, _, err := net.SplitHostPort(*addr)
+	host, port, err := net.SplitHostPort(*addr)
 	if err != nil {
 		return err
 	}
 	local := net.ParseIP(host).IsLoopback() || host == "localhost"
-	if cfg.Origin == "" {
-		if !local {
-			return errors.New("specify -origin https://... for public deployments")
-		}
-		scheme := "http"
-		if *cert != "" {
-			scheme = "https"
-		}
-		cfg.Origin = scheme + "://" + *addr
+	if (*cert == "") != (*key == "") {
+		return errors.New("provide both -cert and -key")
 	}
-	if !local && (!strings.HasPrefix(cfg.Origin, "https://") || cfg.AdminOrigin != "" && !strings.HasPrefix(cfg.AdminOrigin, "https://")) {
-		return errors.New("public deployments require HTTPS")
+	if opts.Recovery && !local {
+		return errors.New("owner recovery requires -addr 127.0.0.1:8787")
 	}
-	if strings.HasPrefix(cfg.Origin, "https://") && (*cert == "" || *key == "") && cfg.TrustedProxy == "" {
-		return errors.New("HTTPS requires -cert and -key or -proxy")
+	opts.Password = os.Getenv("PROOFGATE_SETUP_PASSWORD")
+	opts.TLS = *cert != ""
+	scheme := "http"
+	if opts.TLS {
+		scheme = "https"
 	}
-	if *demo != "auto" && *demo != "on" && *demo != "off" {
-		return errors.New("demo must be auto, on or off")
+	if !local {
+		host = "127.0.0.1"
 	}
-	cfg.Demo = *demo == "on" || *demo == "auto" && local && cfg.TrustedProxy == "" && strings.HasPrefix(cfg.Origin, "http://")
+	opts.Fallback = scheme + "://" + net.JoinHostPort(host, port)
+	cfg.Origin = opts.Fallback
 	cfg.Web = web.Assets()
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -79,24 +75,18 @@ func run() error {
 		return err
 	}
 	defer app.Close()
-	link, err := app.Bootstrap(*reset)
+	handler, setup, err := app.Configure(opts)
 	if err != nil {
 		return err
 	}
-	fmt.Println("ProofGate  |  " + app.Origin)
-	if link != "" && *setupFile {
-		path, err := app.SaveSetup(link)
-		if err != nil {
-			return err
-		}
-		fmt.Println("管理员初始化链接（30 分钟内有效）  " + path)
-	} else if link != "" {
-		fmt.Println("一次性管理员初始化链接（30 分钟内有效，请妥善保管）\n" + link)
+	fmt.Println("ProofGate  |  ", ln.Addr())
+	if setup {
+		fmt.Println("请用浏览器访问服务根地址完成初始化。请限制安装期间的访问来源。")
 	} else {
 		fmt.Println("管理后台  " + app.AdminOrigin + "/admin")
 	}
 	app.Start()
-	srv := &http.Server{Handler: app.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)

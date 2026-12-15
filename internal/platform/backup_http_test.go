@@ -5,31 +5,20 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/pquerna/otp/totp"
 )
 
-func TestSetupFileAndExportImport(t *testing.T) {
+func TestExportImport(t *testing.T) {
 	a := testApp(t)
-	setup, e := a.Bootstrap(false)
-	must(t, e)
-	filename, e := a.SaveSetup(setup)
-	must(t, e)
-	_, token, _ := strings.Cut(setup, "#invite=")
+	cookie, secret := ownerFixture(t, a)
 	otp := func(offset int) string {
-		v, e := totp.GenerateCode(a.inviteOTP(token), time.Now().Add(time.Duration(offset)*30*time.Second))
+		v, e := totp.GenerateCode(secret, time.Now().Add(time.Duration(offset)*30*time.Second))
 		must(t, e)
 		return v
 	}
-	response := request(a, "POST", "/api/register", object{"token": token, "password": random(20), "code": otp(-1)}, "", nil)
-	parse[object](t, response)
-	if _, e = os.Stat(filename); !os.IsNotExist(e) {
-		t.Fatal("setup file should be retired after enrollment")
-	}
-	cookie := response.Result().Cookies()[0]
 	backup, e := a.createBackup("manual", "export/import")
 	must(t, e)
 	_, e = a.createBackup("manual", "retained")
@@ -85,17 +74,12 @@ func TestSeparateMasterKey(t *testing.T) {
 
 func TestSiteKeyLifecycle(t *testing.T) {
 	a := testApp(t)
-	link, e := a.Bootstrap(false)
-	must(t, e)
-	_, token, _ := strings.Cut(link, "#invite=")
+	cookie, secret := ownerFixture(t, a)
 	otp := func(offset int) string {
-		v, e := totp.GenerateCode(a.inviteOTP(token), time.Now().Add(time.Duration(offset)*30*time.Second))
+		v, e := totp.GenerateCode(secret, time.Now().Add(time.Duration(offset)*30*time.Second))
 		must(t, e)
 		return v
 	}
-	response := request(a, "POST", "/api/register", object{"token": token, "password": random(20), "code": otp(-1)}, "", nil)
-	parse[object](t, response)
-	cookie := response.Result().Cookies()[0]
 	s := parse[struct {
 		Site   site
 		Secret string

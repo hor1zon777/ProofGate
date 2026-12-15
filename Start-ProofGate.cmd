@@ -13,7 +13,7 @@ echo  ProofGate    http://127.0.0.1:8787/
 echo  Console       http://127.0.0.1:8787/admin
 echo  Press Ctrl+C to stop.
 echo.
-"bin\proofgate.exe" -data "data" -setup-file
+"bin\proofgate.exe" -data "data"
 if errorlevel 1 pause
 popd
 endlocal

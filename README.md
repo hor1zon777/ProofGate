@@ -27,6 +27,8 @@ PoW 可以提高批量访问成本，不能证明访问者是真人。登录、�
 
 ### 1. 从仓库构建并启动
 
+**启动前请限制安装入口。** 默认监听所有网卡的 8787 端口。未设置安装密码时，首位完成向导的访问者会成为管理员。建议在安全组中仅放行自己的 IP，或先在 Compose 同目录的 `.env` 中设置 `PROOFGATE_SETUP_PASSWORD` 为独立的随机长密码。公网请使用 [HTTPS](#https)，避免泄露密码和验证器密钥。
+
 在服务器上执行以下命令。使用源码压缩包时，解压后进入包含 `compose.yaml` 的目录，从 `docker compose version` 开始执行。
 
 ```bash
@@ -39,15 +41,19 @@ docker compose ps
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
-预期健康检查返回 `{"ok":true}`。首次启动后读取一次性管理员链接，按[首次初始化](#setup)完成绑定。
+预期健康检查返回 `{"ok":true}`。打开 `http://服务器公网IP:8787/` 或已配置的 HTTPS 域名，按[首次初始化](#setup)完成设置。
+
+如果国内服务器在 `go mod download` 阶段连接 `proxy.golang.org` 超时，可在本次构建中改用 [Goproxy.cn](https://goproxy.cn/)：
 
 ```bash
-docker compose exec -T proofgate cat /var/lib/proofgate/data/SETUP.txt
+PROOFGATE_GOPROXY=https://goproxy.cn,direct docker compose up -d --build
 ```
+
+如需长期使用，在 `compose.yaml` 同级的 `.env` 中添加或更新 `PROOFGATE_GOPROXY=https://goproxy.cn,direct`。该参数只作用于 Go 构建阶段，保留模块校验；未设置时使用 Go 官方代理。不要将凭据写入构建参数。
 
 [Dockerfile](Dockerfile) 在构建阶段编译前端和 Go 程序，运行阶段使用非 root 用户（UID/GID 10001）。宿主机无需安装 Node.js、Go 或 Rust。
 
-[compose.yaml](compose.yaml) 采用 Linux [主机网络](https://docs.docker.com/engine/network/drivers/host/)，只监听宿主机 `127.0.0.1:8787`。无需配置 `ports`，同一台主机不能同时在此端口运行原生版。远程访问使用 SSH 隧道或[同机 HTTPS 反向代理](#https)。
+[compose.yaml](compose.yaml) 采用 Linux [主机网络](https://docs.docker.com/engine/network/drivers/host/)，默认监听 `:8787`。无需配置 `ports`，同一台主机不能同时在此端口运行原生版。仅允许同机访问时，在 `.env` 中设置 `PROOFGATE_ADDR=127.0.0.1:8787`。
 
 ### 2. 持久化与日常操作
 
@@ -65,16 +71,17 @@ docker compose start
 
 ### 3. 在服务器上启用 HTTPS
 
-在 `compose.yaml` 同级目录创建 `.env`。以下示例假定代理直接运行在同一 Linux 主机，使用两个已经配置证书的域名。
+首次安装可直接在向导中填写管理地址、组件地址和代理 IP。也可在 `compose.yaml` 同级目录创建 `.env` 覆盖配置。以下示例假定代理直接运行在同一 Linux 主机，使用两个已经配置证书的域名。
 
 ```dotenv
+PROOFGATE_ADDR=127.0.0.1:8787
 PROOFGATE_ORIGIN=https://proofgate.example.com
 PROOFGATE_ADMIN_ORIGIN=https://ops.example.com
 PROOFGATE_PROXY=127.0.0.1
 PROOFGATE_DEMO=off
 ```
 
-将域名替换为自己的地址，完成[反向代理配置](#https)后执行 `docker compose up -d` 使参数生效。若首次设置尚未完成，请重新读取最新的 `SETUP.txt`。直接运行 `docker compose restart` 不会重新加载已修改的 Compose 配置。
+将域名替换为自己的地址，完成[反向代理配置](#https)后执行 `docker compose up -d` 使参数生效。直接运行 `docker compose restart` 不会重新加载已修改的 Compose 配置。
 
 <a id="linux"></a>
 ## Linux 安装
@@ -109,7 +116,7 @@ tr -d '\r' < SHA256SUMS.txt | grep '  ProofGate-linux-amd64\.tar\.gz$' | sha256s
   chmod +x ./bin/proofgate
 ```
 
-仅想临时体验时，可执行 `./bin/proofgate -data ./data -setup-file`，在另一终端读取 `cat ./data/SETUP.txt`。按 Ctrl+C 停止。下方系统服务使用独立的 `/var/lib/proofgate`，需要保留体验数据时，请先停服并迁移整个目录。
+仅想临时体验时，可执行 `./bin/proofgate -data ./data`，然后在浏览器打开服务地址。按 Ctrl+C 停止。下方系统服务使用独立的 `/var/lib/proofgate`，需要保留体验数据时，请先停服并迁移整个目录。
 
 ### 2. 安装为 systemd 服务
 
@@ -131,7 +138,7 @@ Type=simple
 User=proofgate
 Group=proofgate
 WorkingDirectory=/var/lib/proofgate
-ExecStart=/usr/local/bin/proofgate -addr 127.0.0.1:8787 -data /var/lib/proofgate -setup-file
+ExecStart=/usr/local/bin/proofgate -data /var/lib/proofgate
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=45s
@@ -150,7 +157,6 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now proofgate
 sudo systemctl status proofgate --no-pager
 curl -fsS http://127.0.0.1:8787/healthz
-sudo cat /var/lib/proofgate/SETUP.txt
 ```
 
 检查日志可执行 `sudo journalctl -u proofgate -n 100 --no-pager`。修改服务文件后执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart proofgate`。如需异机复制，记得在 `ReadWritePaths` 中加入目标目录并授予运行账户写权限。
@@ -161,24 +167,19 @@ sudo cat /var/lib/proofgate/SETUP.txt
 解压 Windows 发布包后双击 [Start-ProofGate.cmd](Start-ProofGate.cmd)。也可以在解压目录使用 PowerShell 启动。
 
 ```powershell
-.\bin\proofgate.exe -data .\data -setup-file
+.\bin\proofgate.exe -data .\data
 ```
 
-首次启动请打开 `data\SETUP.txt`。关闭服务可在终端按 Ctrl+C。直接执行程序时，相对路径以当前工作目录为准，启动脚本则固定使用脚本目录。
+首次启动请打开[本机向导](http://127.0.0.1:8787/) 或公网访问地址。关闭服务可在终端按 Ctrl+C。直接执行程序时，相对路径以当前工作目录为准，启动脚本则固定使用脚本目录。
 
 <a id="setup"></a>
 ## 首次初始化
 
-如果服务位于远程服务器，并且仍使用默认本机监听，请在**自己的电脑**执行以下命令并保持 SSH 连接。将 `user@server` 改成实际登录目标。
-
-```bash
-ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@server
-```
-
-1. 在浏览器打开对应部署方式生成的 `SETUP.txt` 中的完整链接。链接仅可使用一次，有效期 30 分钟。不要转发或贴进公开日志。
-2. 首次账号为 `admin`，没有默认密码。设置至少 12 个字符的密码，用支持 TOTP 的验证器扫码，输入当前 6 位口令。保持手机与服务器时间同步。
-3. 激活成功后程序会删除设置文件。尚未激活时，重启服务可生成新链接。已经激活的用户直接进入[管理控制台](http://127.0.0.1:8787/admin)。
-4. 默认本机模式可以打开[验证体验](http://127.0.0.1:8787/)，点击验证框并提交，检查签发、计算、出票和复验结果。
+1. 启动前限制安装期间的访问来源，或通过环境变量 `PROOFGATE_SETUP_PASSWORD` 设置安装密码。默认监听所有网卡的 TCP 8787 端口。未设安装密码时，任何能访问服务的人都能抢先完成初始化。HTTP 会明文传输密码、验证器密钥和会话，公网请使用 HTTPS。公网 HTTP 可打开向导和控制台，验证组件需要 HTTPS 安全上下文。
+2. 浏览器打开 `https://你的管理域名/`、`http://服务器IP:8787/` 或[本机地址](http://127.0.0.1:8787/)。首次安装接受任意 Host，根路径自动跳转至 `/admin`。无需读取服务器文件或日志。
+3. 确认管理地址和组件地址，默认取当前浏览器来源。使用独立域名时分别填写完整地址，协议相同，不含路径。直连时代理 IP 留空，同机 Nginx 通常填 `127.0.0.1`。HTTPS 需要事先配置反向代理或为程序指定证书。填写管理员账号，默认 `admin`。
+4. 设置至少 12 个字符的密码，用 TOTP 验证器扫码，输入当前 6 位动态口令。提交成功后地址和账号同时生效，向导关闭。使用当前地址时自动登录，改用新管理地址时会跳转，请等待口令刷新后登录。
+5. 重启沿用保存的地址，其他 Host 返回 421。若填错地址，可通过 `-origin`、`-admin-origin`、`-proxy` 或对应 Compose 环境变量覆盖。升级旧版本时，移除服务启动命令中的 `-setup-file`，保留原数据目录和域名参数。已有账号的实例不会重新开放初始化。
 
 **首次部署后请单独保管 `master.key`。** 它保护签名、动态口令和备份。备份包不含主密钥，丢失后无法从包中恢复。在线 SQLite 文件本身未做全库加密，需要时使用系统磁盘加密。
 
@@ -191,7 +192,7 @@ ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@server
 - systemd 部署将服务单元中的 `ExecStart` 替换为下方内容，随后重新加载配置并重启服务。
 
 ```ini
-ExecStart=/usr/local/bin/proofgate -addr 127.0.0.1:8787 -data /var/lib/proofgate -setup-file -origin https://proofgate.example.com -admin-origin https://ops.example.com -proxy 127.0.0.1 -demo off
+ExecStart=/usr/local/bin/proofgate -addr 127.0.0.1:8787 -data /var/lib/proofgate -origin https://proofgate.example.com -admin-origin https://ops.example.com -proxy 127.0.0.1 -demo off
 ```
 
 在两个域名各自的 HTTPS `server` 块中加入以下代理规则。上传和下载备份时，按实际文件大小和网络速度调整管理域名的请求体上限及超时。
@@ -214,11 +215,10 @@ location / {
 | `-proxy` | 可信反向代理的单个 IP。代理需要覆盖协议与客户端 IP 请求头 |
 | `-cert`、`-key` | 由 ProofGate 直接提供 HTTPS 时使用的证书与私钥 |
 | `-demo` | `auto`、`on` 或 `off`。生产环境建议关闭 |
-| `-setup-file` | 将一次性链接写入数据目录，避免输出至日志 |
 | `-master-key` | 现有的 32 字节二进制主密钥文件，重启时需继续提供 |
 | `-replica` | 位于数据目录以外、已挂载且可写的异机备份目录 |
 | `-restore` | 配合 `-master-key` 离线还原到尚不存在的新目录 |
-| `-recover-owner` | 紧急恢复管理员，会停用原有管理账户、清除会话和邀请，切勿加入常驻启动配置 |
+| `-recover-owner` | 仅限回环监听，完成恢复向导时停用原有管理账户、清除会话和邀请，切勿加入常驻启动配置 |
 
 <a id="integration"></a>
 ## 最小接入流程

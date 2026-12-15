@@ -124,8 +124,8 @@ func prepareCandidate(db *database, current string) error {
 		}
 		_, e := t.Exec(`DELETE FROM main.incidents;
     INSERT INTO main.incidents SELECT * FROM live.incidents;
-    DELETE FROM main.meta WHERE name='alert-policy';
-    INSERT INTO main.meta SELECT * FROM live.meta WHERE name='alert-policy';
+    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment');
+    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment');
     DELETE FROM main.users;
     INSERT INTO main.users SELECT * FROM live.users;
     DELETE FROM main.buckets;

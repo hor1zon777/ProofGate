@@ -119,24 +119,22 @@ func TestBanAppliesToInFlightOperation(t *testing.T) {
 
 func TestMemberBoundaries(t *testing.T) {
 	a := testApp(t)
-	link, e := a.Bootstrap(false)
-	must(t, e)
-	_, token, _ := strings.Cut(link, "#invite=")
+	admin, secret := ownerFixture(t, a)
 	now := time.Now()
 	auth := func(token string, offset int) string {
 		t.Helper()
-		code, e := totp.GenerateCode(a.inviteOTP(token), now.Add(time.Duration(offset)*30*time.Second))
+		code, e := totp.GenerateCode(token, now.Add(time.Duration(offset)*30*time.Second))
 		must(t, e)
 		return code
 	}
 	register := func(token string) *http.Cookie {
 		t.Helper()
-		req := request(a, "POST", "/api/register", object{"token": token, "password": random(20), "code": auth(token, -1)}, "", nil)
+		req := request(a, "POST", "/api/register", object{"token": token, "password": random(20), "code": auth(a.inviteOTP(token), -1)}, "", nil)
 		parse[object](t, req)
 		return req.Result().Cookies()[0]
 	}
-	admin := register(token)
-	body := object{"name": "reader1", "role": "reader", "site": demoID, "code": auth(token, 0)}
+
+	body := object{"name": "reader1", "role": "reader", "site": demoID, "code": auth(secret, 0)}
 	invitation := parse[object](t, request(a, "POST", "/api/users/invite", body, "", admin))
 	_, newToken, _ := strings.Cut(invitation["link"].(string), "#invite=")
 	user := register(newToken)
@@ -156,7 +154,7 @@ func TestMemberBoundaries(t *testing.T) {
 		t.Fatal("OTP reuse")
 	}
 	body["role"] = "backup"
-	body["code"] = auth(token, 1)
+	body["code"] = auth(secret, 1)
 	invitation = parse[object](t, request(a, "POST", "/api/users/invite", body, "", admin))
 	_, newToken, _ = strings.Cut(invitation["link"].(string), "#invite=")
 	backupUser := register(newToken)

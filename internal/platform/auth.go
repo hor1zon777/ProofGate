@@ -118,14 +118,7 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) (any, error) {
 	out := object{"sdk": a.sdkDescriptor(), "origin": a.Origin, "demo": a.Demo, "user": nil}
 	if e == nil {
 		out["user"] = p
-	} else if errors.Is(e, unauth) {
-		var count int
-		if e = a.db.read.QueryRow("SELECT count(*) FROM users WHERE active=1 AND role='owner'").Scan(&count); e != nil {
-			return nil, e
-		}
-		out["setup"] = count == 0
-		out["setupFile"] = count == 0 && a.setupDigest != ""
-	} else {
+	} else if !errors.Is(e, unauth) {
 		return nil, e
 	}
 	return out, nil
@@ -207,6 +200,10 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
+	return a.activate(w, r, b, nil)
+}
+
+func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, install *installation) (any, error) {
 	if e := checkPassword(b.Password); e != nil {
 		return nil, e
 	}
@@ -230,24 +227,34 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) (any, error) {
 	var role string
 	e = a.db.tx(r.Context(), func(t *sql.Tx) error {
 		var name, site, grants string
-		if e := t.QueryRow("DELETE FROM invites WHERE digest=? AND expires>? RETURNING name,role,site,grants", digest(b.Token), stamp()).Scan(&name, &role, &site, &grants); e != nil {
+		if install != nil {
+			if err := install.commit(t, b.Name); err != nil {
+				return err
+			}
+			name, role = b.Name, "owner"
+		} else if e := t.QueryRow("DELETE FROM invites WHERE digest=? AND expires>? RETURNING name,role,site,grants", digest(b.Token), stamp()).Scan(&name, &role, &site, &grants); e != nil {
 			return invalid("邀请链接已过期或已使用")
 		}
 		_, err := t.Exec("INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?,1,?,?)", uid, name, role, site, grants, salt, password, box, step, stamp(), stamp())
 		if err != nil {
 			return err
 		}
-		session, err = createSession(t, uid)
-		if err != nil {
-			return err
+		if install == nil || install.selected.AdminOrigin == r.Header.Get("Origin") {
+			session, err = createSession(t, uid)
+			if err != nil {
+				return err
+			}
 		}
 		return audit(t, name, site, "account.activated", role)
 	})
 	if e != nil {
 		return nil, e
 	}
-	if role == "owner" {
-		a.clearSetup()
+	if install != nil {
+		install.publish(a)
+		if session == "" {
+			return object{"success": true, "redirect": a.AdminOrigin + "/admin"}, nil
+		}
 	}
 	a.setCookie(w, session, 8*3600)
 	return object{"success": true}, nil
