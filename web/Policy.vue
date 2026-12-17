@@ -3,11 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
 import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
 import OTP from './OTP.vue'
-const code = ref('')
 import Modal from './Modal.vue'
 import RuleEditor from './RuleEditor.vue'
 import Reviews from './Reviews.vue'
+import Evaluation from './Evaluation.vue'
+import GuardEditor from './GuardEditor.vue'
 import Simulation from './Simulation.vue'
+const code = ref('')
 type RecordItem = { actor: string; at: number; policy: string; version: number }
 type BanItem = { id: string; kind: string; subject: string; note: string; until_at: number }
 const selected = computed({ get: () => site.value?.id || '', set: (v) => (app.selected = v) })
@@ -90,6 +92,22 @@ const rules = computed({
   },
 })
 const disabled = computed(() => !canEdit.value || (!!scope.value && !override.value))
+const template = ref('')
+const templateNames: Record<string, string> = {
+  login: '登录',
+  register: '注册',
+  sms: '短信',
+  email: '邮件',
+  download: '下载',
+  comment: '评论',
+  api: 'API',
+}
+function applyTemplate() {
+  if (!scope.value || !template.value || !draft.value || !canEdit.value) return
+  draft.value.overrides ??= {}
+  draft.value.overrides[scope.value] = JSON.parse(JSON.stringify(app.templates[template.value]))
+  template.value = ''
+}
 function toggleOverride() {
   if (!draft.value || !scope.value) return
   if (override.value) {
@@ -113,6 +131,14 @@ const comparison = computed(() => {
       y = a ? prev.overrides?.[a] : prev
     if (!x && !y) continue
     const title = (a || '默认') + ' · '
+    for (const key of ['cost', 'guard'] as const) {
+      if (JSON.stringify(x?.[key]) !== JSON.stringify(y?.[key]))
+        rows.push({
+          key: title + (key === 'cost' ? '成本分' : '自动回滚'),
+          before: JSON.stringify(x?.[key] ?? '未设置'),
+          after: JSON.stringify(y?.[key] ?? '未设置'),
+        })
+    }
     for (const k of ['algorithm', 'mobileBudget', 'mobileDuty'] as const) {
       if (x?.[k] !== y?.[k])
         rows.push({
@@ -170,10 +196,43 @@ watch(
   },
   { immediate: true },
 )
+type Estimate = {
+  sample: number
+  reviewed: number
+  changed: number
+  normal: number
+  affected: number
+  hard: number
+  observed: Record<string, number>
+  after: Record<string, number>
+}
+const estimate = ref<Estimate>()
+let simulationID = 0
+function candidate() {
+  const p: Policy =
+    modal.value === 'history' ? JSON.parse(detail.value!.policy) : JSON.parse(JSON.stringify(draft.value))
+  if (p.overrides)
+    for (const a of Object.keys(p.overrides)) if (!site.value?.actions.includes(a)) delete p.overrides[a]
+  return p
+}
 function open(m: string) {
   code.value = ''
   error.value = ''
   modal.value = m
+  const seq = ++simulationID
+  estimate.value = undefined
+  if (
+    canEdit.value &&
+    (m === 'publish' || (m === 'history' && detail.value?.version !== site.value?.version))
+  ) {
+    api<Estimate>('sites/' + site.value!.id + '/simulate', { days: 7, action: '', policy: candidate() })
+      .then((v) => {
+        if (seq === simulationID) estimate.value = v
+      })
+      .catch((e) => {
+        if (seq === simulationID) error.value = errorText(e)
+      })
+  }
 }
 async function commit() {
   const s = site.value
@@ -186,10 +245,8 @@ async function commit() {
       block.value = { kind: 'ip', value: '', minutes: 60, note: '' }
       notify('封禁已生效')
     } else {
-      const policy: Policy = modal.value === 'history' ? JSON.parse(detail.value!.policy) : draft.value!
-      if (policy.overrides)
-        for (const action of Object.keys(policy.overrides))
-          if (!s.actions.includes(action)) delete policy.overrides[action]
+      if (!estimate.value) return
+      const policy = candidate()
       await api('sites/' + s.id, { ...s, policy, code: code.value })
       await refreshSites()
       reset()
@@ -238,6 +295,7 @@ function showHistory(record: RecordItem) {
         <button :class="{ on: tab === 'rules' }" @click="tab = 'rules'">策略配置</button>
         <button :class="{ on: tab === 'bans' }" @click="tab = 'bans'">封禁名单</button>
         <button :class="{ on: tab === 'review' }" @click="tab = 'review'">决策复核</button>
+        <button :class="{ on: tab === 'evaluation' }" @click="tab = 'evaluation'">发布评估</button>
         <button :class="{ on: tab === 'history' }" @click="tab = 'history'">版本历史</button>
       </div>
       <span class="pill" :class="site.active ? 'good' : ''">
@@ -267,6 +325,23 @@ function showHistory(record: RecordItem) {
         <button type="button" class="btn" v-if="scope && canEdit" @click="toggleOverride">
           {{ override ? '恢复继承' : '设置独立策略' }}
         </button>
+      </section>
+      <section class="card pad stack" v-if="scope && canEdit">
+        <div class="spread wrap">
+          <h2>业务模板</h2>
+          <div class="tools">
+            <select aria-label="业务模板" v-model="template">
+              <option value="">选择模板</option>
+              <option v-for="(name, key) in templateNames" :key="key" :value="key">{{ name }}</option>
+            </select>
+            <button class="btn" type="button" :disabled="!template" @click="applyTemplate">
+              应用到当前动作
+            </button>
+          </div>
+        </div>
+        <p class="small">
+          替换当前动作的草稿参数与规则，可继续修改。站点总配额保持不变。短信发送前仍须在业务端预留费用。
+        </p>
       </section>
       <div v-if="!canEdit" class="notice">当前账户只能查看此站点的策略。</div>
       <section class="card pad" v-for="group in groups" :key="group.title">
@@ -343,6 +418,7 @@ function showHistory(record: RecordItem) {
           </div>
         </div>
       </section>
+      <GuardEditor :rules="rules" :disabled="disabled" />
       <RuleEditor v-model="rules" :disabled="disabled" />
       <div class="spread wrap save-row" v-if="canEdit">
         <span class="muted small">
@@ -361,6 +437,7 @@ function showHistory(record: RecordItem) {
         </div>
       </div>
     </form>
+    <Evaluation v-if="tab === 'evaluation'" :site="site" :key="site.id + site.version" />
     <Reviews v-if="tab === 'review'" :site="site" :key="site.id" />
     <Simulation
       v-if="modal === 'simulate' && draft"
@@ -487,6 +564,29 @@ function showHistory(record: RecordItem) {
               <b style="overflow-wrap: anywhere; max-width: 65%">{{ field.before }} → {{ field.after }}</b>
             </div>
           </div>
+          <div
+            v-if="canEdit && (modal === 'publish' || detail?.version !== site.version)"
+            class="info-block"
+          >
+            <b>发布前评估 · 近 7 天全部动作</b>
+            <template v-if="estimate">
+              <p>
+                {{ estimate.sample }} 条样本 · 复核覆盖率
+                {{ estimate.sample ? ((100 * estimate.reviewed) / estimate.sample).toFixed(1) + '%' : '—' }}
+                · 预计改变 {{ estimate.changed }} 条处置
+              </p>
+              <p>
+                预计追加验证 {{ estimate.after.step_up || 0 }} 条，拒绝
+                {{ estimate.after.deny || 0 }} 条，涉及已确认正常样本 {{ estimate.affected }} /
+                {{ estimate.normal }}。
+              </p>
+              <p>
+                观察命中 {{ Object.values(estimate.observed).reduce((a, b) => a + b, 0) }} 次。未模拟硬限制
+                {{ estimate.hard }} 条、计算耗时、用户行为及费用。
+              </p>
+            </template>
+            <p v-else-if="!error">正在回放历史决策…</p>
+          </div>
           <OTP v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)" v-model="code" />
           <p v-if="canEdit" class="notice warn">
             <CircleHelp />
@@ -499,7 +599,7 @@ function showHistory(record: RecordItem) {
           <button
             v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)"
             class="btn primary"
-            :disabled="pending"
+            :disabled="pending || (modal !== 'ban' && !estimate)"
           >
             {{ modal === 'ban' ? '确认封禁' : modal === 'history' ? '回滚到此版本' : '确认发布' }}
           </button>

@@ -167,7 +167,7 @@ func (a *App) assess(t *sql.Tx, s site, b issueBody) (riskDecision, error) {
 		qs = append(qs, quota{prefix + "cool:" + tags[len(tags)-1], 1, p.Cooldown, "cooldown"})
 	}
 	input := signals{}
-	score, rule, e := checkQuotas(t, qs, time.Now(), input)
+	_, rule, e := checkQuotas(t, qs, time.Now(), input)
 	if e != nil {
 		return d, e
 	}
@@ -177,17 +177,21 @@ func (a *App) assess(t *sql.Tx, s site, b issueBody) (riskDecision, error) {
 		d.Reject = limited
 		return d, nil
 	}
-	var recent, abuse int
-	e = t.QueryRow(`SELECT count(*),count(CASE WHEN coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END)
- FROM flows f LEFT JOIN decisions d ON d.id=f.id
- WHERE f.site=? AND f.action=? AND f.created>? AND json_extract(f.tags,'$[#-1]')=?
- AND (coalesce(nullif(d.review,''),f.verdict)='abuse' OR (f.expires<=? AND f.solved IS NULL AND d.review IS NOT 'legitimate'))`, s.ID, b.Action, stamp()-600, tags[len(tags)-1], stamp()).Scan(&recent, &abuse)
+	var recent, abuse, legitimate int
+	e = t.QueryRow(`WITH history AS (
+ SELECT coalesce(nullif(d.review,''),f.verdict) AS label,f.expires,f.solved FROM flows f LEFT JOIN decisions d ON d.id=f.id
+ WHERE f.site=? AND f.action=? AND f.created>? AND json_extract(f.tags,'$[#-1]')=?)
+ SELECT count(*) FILTER (WHERE label='abuse' OR (expires<=? AND solved IS NULL AND label!='legitimate')),
+ count(*) FILTER (WHERE label='abuse'),count(*) FILTER(WHERE label='legitimate') FROM history`, s.ID, b.Action, stamp()-600, tags[len(tags)-1], stamp()).Scan(&recent, &abuse, &legitimate)
 	if e != nil {
 		return d, e
 	}
 	input["recent"] = recent
-	input["abuse"] = abuse
-	input["score"] = score + min(recent*10, 50)
+	if abuse+legitimate > 0 {
+		input["abuse"] = abuse
+		input["legitimate"] = legitimate
+	}
+	scoreRisk(p, input)
 	input["group"] = int(keyed(a.key("rollout"), tags[1])[0]) * 100 / 256
 	d = decide(p, input)
 	d.Tags = tags

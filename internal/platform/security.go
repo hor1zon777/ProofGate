@@ -147,6 +147,14 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 					return invalid("请先邀请并激活至少一名具有审批权限的备份管理员")
 				}
 			}
+			prior, err := securityConfig(t)
+			if err != nil {
+				return err
+			}
+			// Extending a timeout must not bring previously expired sessions back.
+			if _, e = t.Exec("DELETE FROM sessions WHERE seen<=? OR digest IN (SELECT digest FROM session_info WHERE started<=?)", stamp()-60*min(s.Idle, prior.Idle), stamp()-3600*min(s.Hours, prior.Hours)); e != nil {
+				return e
+			}
 			if _, e = t.Exec("UPDATE meta SET value=? WHERE name='security'", asJSON(s)); e != nil {
 				return e
 			}

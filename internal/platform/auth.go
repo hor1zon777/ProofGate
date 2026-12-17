@@ -85,6 +85,14 @@ func (a *App) cookieName() string {
 func (a *App) setCookie(w http.ResponseWriter, val string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: a.cookieName(), Value: val, Path: "/", Secure: strings.HasPrefix(a.AdminOrigin, "https:"), HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
+func (a *App) sessionCookie(w http.ResponseWriter, token string) {
+	s, e := securityConfig(a.db.read)
+	if e != nil {
+		a.setCookie(w, token, 0)
+		return
+	}
+	a.setCookie(w, token, int(s.Hours)*3600)
+}
 func createSession(t *sql.Tx, uid string, r *http.Request, method string) (string, error) {
 	s, e := securityConfig(t)
 	if e != nil {
@@ -270,7 +278,7 @@ func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, in
 			return object{"success": true, "redirect": a.AdminOrigin + "/admin"}, nil
 		}
 	}
-	a.setCookie(w, session, 168*3600)
+	a.sessionCookie(w, session)
 	return object{"success": true}, nil
 }
 
@@ -346,7 +354,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	a.setCookie(w, session, 168*3600)
+	a.sessionCookie(w, session)
 	return object{"success": true}, nil
 }
 

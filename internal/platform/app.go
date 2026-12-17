@@ -200,6 +200,7 @@ func (a *App) Start() {
 			a.mu.RLock()
 			if !a.maintaining.Load() {
 				report(a.evaluate(ctx))
+				report(a.checkRollbacks(ctx))
 			}
 			a.mu.RUnlock()
 			select {
@@ -369,6 +370,7 @@ func (a *App) Handler() http.Handler {
 	admin("POST /api/sites/{id}", a.editSite)
 	admin("POST /api/sites/{id}/key", a.rotate)
 	admin("GET /api/sites/{id}/history", a.history)
+	admin("GET /api/sites/{id}/evaluation", a.evaluation)
 	admin("POST /api/sites/{id}/simulate", a.simulate)
 	admin("GET /api/sites/{id}/decisions", a.decisions)
 	admin("POST /api/sites/{id}/decisions/{flow}/review", a.review)
@@ -439,6 +441,10 @@ func (a *App) boundary(next http.Handler) http.Handler {
 			return
 		}
 		if isAdmin {
+			if a.maintaining.Load() && path != "/api/session" {
+				fail(w, busy)
+				return
+			}
 			a.mu.RLock()
 			s, e := securityConfig(a.db.read)
 			a.mu.RUnlock()

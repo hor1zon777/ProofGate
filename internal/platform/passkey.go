@@ -178,6 +178,6 @@ func (a *App) passkeyFinish(w http.ResponseWriter, r *http.Request) (any, error)
 	if e != nil {
 		return nil, e
 	}
-	a.setCookie(w, token, 168*3600)
+	a.sessionCookie(w, token)
 	return object{"success": true}, nil
 }

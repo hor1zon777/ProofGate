@@ -191,8 +191,8 @@ onMounted(load)
                 {{ s.device }}
               </td>
               <td>{{ s.ip }}</td>
-              <td>{{ time(s.started) }}</td>
-              <td>{{ time(s.seen) }}</td>
+              <td data-label="登录时间">{{ time(s.started) }}</td>
+              <td data-label="最近活动">{{ time(s.seen) }}</td>
               <td>
                 <button class="link" @click="open('revoke', s.id, s.ip + ' · ' + time(s.started))">
                   撤销
@@ -358,5 +358,24 @@ onMounted(load)
 .security p {
   font-size: 13px;
   line-height: 1.7;
+}
+@media (max-width: 760px) {
+  .security .table-wrap tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .security .table-wrap tbody tr td.device {
+    grid-column: 1/-1;
+    min-width: 0;
+    text-align: left;
+  }
+  .security td[data-label] {
+    grid-column: 1/-1;
+    text-align: left !important;
+  }
+  .security td[data-label]::before {
+    content: attr(data-label);
+    color: var(--gray);
+    margin-right: 10px;
+  }
 }
 </style>

@@ -61,6 +61,10 @@ async function review(label: string) {
   }
 }
 const labels: Record<string, string> = {
+  cost: '业务成本分',
+  frequency: '最高额度使用率 %',
+  historyPoints: '历史加减分',
+  legitimate: '确认正常',
   ip: 'IP 使用率 %',
   session: '会话使用率 %',
   subject: '业务对象使用率 %',
@@ -141,11 +145,13 @@ const labels: Record<string, string> = {
       <dl class="details">
         <dt>挑战</dt>
         <dd class="mono">{{ detail.id }}</dd>
+        <dt>策略版本</dt>
+        <dd>v{{ detail.version }} · {{ detail.action }}</dd>
         <dt>处置</dt>
         <dd>{{ effects[detail.effect] }} · {{ reasons[detail.rule] || detail.rule }}</dd>
-        <template v-for="(v, k) in JSON.parse(detail.features)" :key="k">
-          <dt>{{ labels[k] || k }}</dt>
-          <dd>{{ v }}</dd>
+        <template v-for="(v, k) in labels" :key="k">
+          <dt>{{ v }}</dt>
+          <dd>{{ JSON.parse(detail.features)[k] ?? '未知' }}</dd>
         </template>
         <dt>业务反馈</dt>
         <dd>{{ verdicts[detail.verdict] || '暂无' }}</dd>

@@ -7,7 +7,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
     node .\scripts\licenses.mjs
     if ($LASTEXITCODE -ne 0) { throw "Notice generation failed" }
-    $out = Join-Path $root 'release/ProofGate-v1.6'
+    $out = Join-Path $root 'release/ProofGate-v1.7'
     $bin = Join-Path $out 'bin'
     New-Item -ItemType Directory -Path $out, $bin -Force | Out-Null
     $env:CGO_ENABLED = '0'
@@ -20,6 +20,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Go tests failed" }
     go vet ./...
     if ($LASTEXITCODE -ne 0) { throw "Go vet failed" }
+    node .\tests\sms.mjs
+    if ($LASTEXITCODE -ne 0) { throw "SMS checks failed" }
     node .\tests\browser.mjs
     if ($LASTEXITCODE -ne 0) { throw "Browser checks failed" }
     $env:GOOS = 'linux'
@@ -27,7 +29,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Linux build failed" }
 
     # Use an explicit allow-list. Do not package the current data directory.
-    $shared = @('README.md','ROADMAP.md','CHANGELOG.md','DESIGN.md','THIRD_PARTY_NOTICES.txt','docs/INTEGRATION.md','docs/RECOVERY.md','docs/VERIFICATION.md','examples/site.mjs','examples/ProofGateVue.vue','examples/ProofGateReact.tsx')
+    $shared = @('README.md','ROADMAP.md','CHANGELOG.md','DESIGN.md','THIRD_PARTY_NOTICES.txt','docs/INTEGRATION.md','docs/RECOVERY.md','docs/VERIFICATION.md','examples/site.mjs','examples/sms.mjs','examples/ProofGateVue.vue','examples/ProofGateReact.tsx')
     tar.exe -a -cf (Join-Path $out 'ProofGate-windows-amd64.zip') Start-ProofGate.cmd web/protocol.ts @shared -C $out bin/proofgate.exe
     if ($LASTEXITCODE -ne 0) { throw "Windows archive failed" }
     tar.exe -czf (Join-Path $out 'ProofGate-linux-amd64.tar.gz') web/protocol.ts @shared -C $out bin/proofgate

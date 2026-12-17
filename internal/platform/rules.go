@@ -1,11 +1,13 @@
 package platform
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -22,7 +24,17 @@ type condition struct {
 	Op     string `json:"op"`
 	Value  int    `json:"value"`
 }
+type group struct {
+	Match      string      `json:"match"`
+	Conditions []condition `json:"conditions"`
+	Groups     []group     `json:"groups,omitempty"`
+}
 type rule struct {
+	Groups     []group     `json:"groups,omitempty"`
+	Starts     int64       `json:"starts,omitempty"`
+	Expires    int64       `json:"expires,omitempty"`
+	From       string      `json:"from,omitempty"`
+	Until      string      `json:"until,omitempty"`
 	Name       string      `json:"name"`
 	Match      string      `json:"match"`
 	Conditions []condition `json:"conditions"`
@@ -32,7 +44,7 @@ type rule struct {
 }
 type signals map[string]int
 
-var signalKeys = []string{"ip", "session", "subject", "recent", "abuse", "score"}
+var signalKeys = []string{"ip", "session", "subject", "recent", "abuse", "score", "cost", "legitimate", "frequency"}
 
 func (p policy) forAction(action string) policy {
 	if v, exists := p.Overrides[action]; exists {
@@ -50,12 +62,17 @@ func (p policy) checkRules() error {
 			return invalid("规则名称需唯一，长度为 1 至 30 个字符")
 		}
 		names[r.Name] = true
-		if !slices.Contains([]string{"boost", "step_up", "deny"}, r.Effect) || r.Match != "all" && r.Match != "any" || len(r.Conditions) < 1 || len(r.Conditions) > 6 {
-			return invalid("规则需指定匹配方式、处置和 1 至 6 个条件")
+		if !slices.Contains([]string{"boost", "step_up", "deny"}, r.Effect) || !r.root().valid(1) {
+			return invalid("每组需有 1–6 个条件或子组，最多嵌套三层，请检查信号与阈值")
 		}
-		for _, c := range r.Conditions {
-			if !slices.Contains(signalKeys, c.Signal) || !slices.Contains([]string{"gte", "lt", "eq"}, c.Op) || c.Value < 0 || c.Value > 100000000 {
-				return invalid("规则条件或阈值无效")
+		if r.Starts < 0 || r.Expires < 0 || r.Expires != 0 && r.Expires <= r.Starts || r.Starts > 253402300799 || r.Expires > 253402300799 {
+			return invalid("规则失效时间须晚于生效时间")
+		}
+		if r.From != "" || r.Until != "" {
+			for _, clock := range []string{r.From, r.Until} {
+				if _, err := time.Parse("15:04", clock); err != nil || len(clock) != 5 || r.From == r.Until {
+					return invalid("请填写一对不同的 UTC 时刻")
+				}
 			}
 		}
 	}
@@ -69,26 +86,60 @@ func (p policy) checkRules() error {
 	}
 	return nil
 }
-func (r rule) matches(in signals) bool {
-	if !r.Enabled {
+func (r rule) root() group { return group{r.Match, r.Conditions, r.Groups} }
+func (g group) valid(depth int) bool {
+	n := len(g.Conditions) + len(g.Groups)
+	if depth > 3 || n < 1 || n > 6 || g.Match != "all" && g.Match != "any" {
 		return false
 	}
-	for _, c := range r.Conditions {
-		v, ok := in[c.Signal]
-		matched := ok && (c.Op == "gte" && v >= c.Value || c.Op == "lt" && v < c.Value || c.Op == "eq" && v == c.Value)
-		if r.Match == "all" && !matched {
+	for _, c := range g.Conditions {
+		if !slices.Contains(signalKeys, c.Signal) || !slices.Contains([]string{"gte", "lt", "eq", "unknown"}, c.Op) || c.Value < 0 || c.Value > 100000000 {
 			return false
 		}
-		if r.Match == "any" && matched {
-			return true
+	}
+	for _, child := range g.Groups {
+		if !child.valid(depth + 1) {
+			return false
 		}
 	}
-	return r.Match == "all"
+	return true
 }
-func decide(p policy, in signals) riskDecision {
+func (g group) matches(in signals) bool {
+	anyMatch := g.Match == "any"
+	for _, c := range g.Conditions {
+		v, ok := in[c.Signal]
+		hit := !ok && c.Op == "unknown" || ok && (c.Op == "gte" && v >= c.Value || c.Op == "lt" && v < c.Value || c.Op == "eq" && v == c.Value)
+		if hit == anyMatch {
+			return hit
+		}
+	}
+	for _, child := range g.Groups {
+		if child.matches(in) == anyMatch {
+			return anyMatch
+		}
+	}
+	return !anyMatch
+}
+func (r rule) matches(in signals, at int64) bool {
+	if !r.Enabled || at < r.Starts || r.Expires != 0 && at >= r.Expires {
+		return false
+	}
+	if r.From != "" {
+		clock := time.Unix(at, 0).UTC().Format("15:04")
+		if r.From < r.Until && (clock < r.From || clock >= r.Until) || r.From > r.Until && clock < r.From && clock >= r.Until {
+			return false
+		}
+	}
+	return r.root().matches(in)
+}
+func decide(p policy, in signals) riskDecision { return decideAt(p, in, stamp()) }
+func decideAt(p policy, in signals, at int64) riskDecision {
 	d := riskDecision{Level: "normal", Rule: "baseline", Effect: "allow", Work: p.Work, Features: in, Observed: []string{}}
 	score := in["score"]
-	if score >= p.StepUp {
+	if score >= 100 {
+		d.Rule = "extreme"
+		d.Effect = "deny"
+	} else if score >= p.StepUp {
 		d.Rule = "step_up"
 		d.Effect = "step_up"
 	} else if score >= p.Boost {
@@ -97,14 +148,14 @@ func decide(p policy, in signals) riskDecision {
 	}
 	// The first enforcing custom match wins. A built-in step-up is a floor.
 	for _, r := range p.Rules {
-		if !r.matches(in) {
+		if !r.matches(in, at) {
 			continue
 		}
 		if r.Observe {
 			d.Observed = append(d.Observed, r.Name)
 			continue
 		}
-		if d.Effect != "step_up" || r.Effect != "boost" {
+		if d.Effect != "deny" && (d.Effect != "step_up" || r.Effect != "boost") {
 			d.Rule = "custom/" + r.Name
 			d.Effect = r.Effect
 		}
@@ -125,6 +176,12 @@ func decide(p policy, in signals) riskDecision {
 	case "boost":
 		d.Level = "elevated"
 		d.Work = min(2500, p.Work*2)
+	case "allow":
+		if score >= 20 {
+			d.Level = "low"
+		} else {
+			d.Work = max(100, p.Work*3/4)
+		}
 	}
 	return d
 }
@@ -162,9 +219,13 @@ func (a *App) simulate(w http.ResponseWriter, r *http.Request, p principal) (any
 	if e = s.validate(); e != nil {
 		return nil, e
 	}
-	rows, e := a.db.read.QueryContext(r.Context(), `SELECT d.action,d.features,d.effect,coalesce(nullif(d.review,''),f.verdict,'')
+	return a.replay(r.Context(), s, body.Days, body.Action)
+}
+
+func (a *App) replay(ctx context.Context, s site, days int, scope string) (object, error) {
+	rows, e := a.db.read.QueryContext(ctx, `SELECT d.at,d.action,d.features,d.effect,coalesce(nullif(d.review,''),f.verdict,'')
  FROM decisions d LEFT JOIN flows f ON f.id=d.id
- WHERE d.site=? AND d.at>=? AND (?='' OR d.action=?) ORDER BY d.at DESC,d.rowid DESC LIMIT 10000`, id, stamp()-int64(body.Days)*86400, body.Action, body.Action)
+ WHERE d.site=? AND d.at>=? AND (?='' OR d.action=?) ORDER BY d.at DESC,d.rowid DESC LIMIT 10000`, s.ID, stamp()-int64(days)*86400, scope, scope)
 	if e != nil {
 		return nil, e
 	}
@@ -173,8 +234,12 @@ func (a *App) simulate(w http.ResponseWriter, r *http.Request, p principal) (any
 	before, after, hits, observed := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for rows.Next() {
 		var action, raw, old, label string
-		if e = rows.Scan(&action, &raw, &old, &label); e != nil {
+		var at int64
+		if e = rows.Scan(&at, &action, &raw, &old, &label); e != nil {
 			return nil, e
+		}
+		if !slices.Contains(s.Actions, action) {
+			continue
 		}
 		if old == "hard" {
 			hard++
@@ -184,10 +249,14 @@ func (a *App) simulate(w http.ResponseWriter, r *http.Request, p principal) (any
 		if e != nil {
 			return nil, e
 		}
-		next := decide(body.Policy.forAction(action), in)
+		candidate := s.Policy.forAction(action)
+		scoreRisk(candidate, in)
+		next := decideAt(candidate, in, at)
 		before[old]++
 		after[next.Effect]++
-		hits[next.Rule]++
+		if next.Rule != "observe" {
+			hits[next.Rule]++
+		}
 		sample++
 		for _, name := range next.Observed {
 			observed[name]++
@@ -209,7 +278,7 @@ func (a *App) simulate(w http.ResponseWriter, r *http.Request, p principal) (any
 			}
 		}
 	}
-	return object{"sample": sample, "hard": hard, "changed": changed, "normal": normal, "affected": affected, "abuse": abuse, "caught": caught, "before": before, "after": after, "hits": hits, "observed": observed}, rows.Err()
+	return object{"rejected": after["deny"] + after["step_up"], "reviewed": normal + abuse, "unsimulated": []string{"硬配额与封禁", "流量变化", "计算耗时和用户行为", "业务费用"}, "sample": sample, "hard": hard, "changed": changed, "normal": normal, "affected": affected, "abuse": abuse, "caught": caught, "before": before, "after": after, "hits": hits, "observed": observed}, rows.Err()
 }
 func (a *App) decisions(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
 	id := r.PathValue("id")

@@ -18,14 +18,18 @@ const port = createServer()
 port.listen(0, '127.0.0.1')
 await once(port, 'listening')
 const addr = '127.0.0.1:' + port.address().port
-const origin = 'http://' + addr
+const origin = 'http://' + addr.replace('127.0.0.1', 'localhost')
 await new Promise((resolve) => port.close(resolve))
 let server, browser
 async function start(binary) {
-  server = spawn(resolve(binary), ['-addr', addr, '-data', temp], {
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  server = spawn(
+    resolve(binary),
+    ['-addr', addr, '-data', temp, '-origin', origin, '-admin-origin', origin],
+    {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
   let text = ''
   return new Promise((done, fail) => {
     server.on('error', fail)
@@ -128,6 +132,31 @@ try {
     current.points.reduce((sum, item) => sum + item.issued, 0),
     2,
   )
+  const recovery = await post('security/codes', { code: code(secret, 0) })
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('WebAuthn.enable')
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  })
+  const ceremony = await post('security/passkeys/start', { code: recovery.codes[0] })
+  const credential = await page.evaluate(
+    async (options) =>
+      (
+        await navigator.credentials.create({
+          publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options),
+        })
+      ).toJSON(),
+    ceremony.options.publicKey,
+  )
+  await post('security/passkeys/finish/' + ceremony.id + '?label=upgraded', credential)
+  assert.equal((await get('security')).keys.length, 1)
   const preview = await post('backups/' + archive + '/preview', {})
   assert.equal(preview.instance, list.instance)
   assert.equal(preview.changes.length, 2)
@@ -135,7 +164,7 @@ try {
     preview: preview.preview,
     expires: preview.expires,
     confirm: archive,
-    code: code(secret, 0),
+    code: recovery.codes[1],
   })
   const timeout = Date.now() + 20000
   let state
@@ -146,6 +175,9 @@ try {
   } while (Date.now() < timeout)
   assert.equal(state.user, null)
   await post('login', { name: 'admin', password: pwd, code: code(secret, 1) })
+  const security = await get('security')
+  assert.equal(security.remaining, 8)
+  assert.equal(security.keys[0].label, 'upgraded')
   assert.ok((await get('backups')).items.some((i) => i.kind === 'safety'))
   assert.ok((await get('sites')).sites.some((i) => i.id === created.site.id && i.active))
   assert.equal((await get('analysis?section=business')).items[0].completed, 1)

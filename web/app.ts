@@ -7,16 +7,25 @@ export interface User {
   site: string
   grants: string
 }
-export type Condition = { signal: string; op: 'gte' | 'lt' | 'eq'; value: number }
-export interface CustomRule {
+export type Condition = { signal: string; op: 'gte' | 'lt' | 'eq' | 'unknown'; value: number }
+export interface Group {
+  match: 'any' | 'all'
+  conditions: Condition[]
+  groups?: Group[]
+}
+export interface CustomRule extends Group {
+  starts?: number
+  expires?: number
+  from?: string
+  until?: string
   name: string
   enabled: boolean
   observe: boolean
   effect: 'boost' | 'step_up' | 'deny'
-  match: 'any' | 'all'
-  conditions: Condition[]
 }
 export interface Policy {
+  cost?: number
+  guard?: { minimum: number; completionDrop: number; timeoutRise: number }
   algorithm?: 'pbkdf2' | 'argon2id' | 'scrypt'
   mobileBudget?: number
   mobileDuty?: number
@@ -77,6 +86,7 @@ export const stages: Record<string, string> = {
 }
 export const reasons: Record<string, string> = {
   baseline: '常规策略',
+  extreme: '极高风险',
   banned: '封禁名单',
   day: '每日配额',
   minute: '站点频率',
@@ -106,6 +116,7 @@ export const app = reactive<{
   alertCount: number
   user: User | null
   sites: Site[]
+  templates: Record<string, Policy>
   origin: string
   demo: boolean
   setup: boolean
@@ -120,6 +131,7 @@ export const app = reactive<{
   alertCount: 0,
   user: null,
   sites: [],
+  templates: {},
   origin: location.origin,
   demo: false,
   setup: false,
@@ -220,8 +232,9 @@ export async function refreshSites() {
     app.sites = []
     return
   }
-  const result = await api<{ sites: Site[] }>('sites')
+  const result = await api<{ sites: Site[]; templates: Record<string, Policy> }>('sites')
   app.sites = result.sites
+  app.templates = result.templates
   if (app.selected && !app.sites.some((s) => s.id === app.selected)) app.selected = ''
 }
 export async function loadSession() {
@@ -247,8 +260,9 @@ export async function loadSession() {
   app.recovery = !!data.recovery
   app.demo = data.demo
   if (data.user?.role !== 'backup' && data.user) {
-    const result = await api<{ sites: Site[] }>('sites')
+    const result = await api<{ sites: Site[]; templates: Record<string, Policy> }>('sites')
     app.sites = result.sites
+    app.templates = result.templates
   } else app.sites = []
   app.alertCount = 0
   app.user = data.user

@@ -5,6 +5,8 @@ import Modal from './Modal.vue'
 const props = defineProps<{ site: Site; scope: string; draft: Policy }>()
 defineEmits<{ close: [] }>()
 type Simulation = {
+  reviewed: number
+  unsimulated: string[]
   sample: number
   changed: number
   hard: number
@@ -60,12 +62,17 @@ onMounted(simulate)
           <strong>{{ sim.sample }} 条可模拟 · {{ sim.changed }} 条处置变化</strong>
           <span class="small muted">排除硬限制 {{ sim.hard }} 条</span>
         </div>
+        <div class="small">
+          复核覆盖率 {{ sim.sample ? ((100 * sim.reviewed) / sim.sample).toFixed(1) + '%' : '—' }} · 已复核
+          {{ sim.reviewed }} 条
+        </div>
+        <div class="small">未模拟 · {{ sim.unsimulated.join('、') }}</div>
         <table>
           <thead>
             <tr>
               <th>处置</th>
-              <th>历史</th>
-              <th>草稿</th>
+              <th>历史实际处置</th>
+              <th>草稿预计处置</th>
             </tr>
           </thead>
           <tbody>

@@ -14,6 +14,8 @@ import (
 const demoID = "local_demo"
 
 type policy struct {
+	Cost         *int              `json:"cost,omitempty"`
+	Guard        *rollbackGuard    `json:"guard,omitempty"`
 	Algorithm    string            `json:"algorithm,omitempty"`
 	MobileBudget int               `json:"mobileBudget,omitempty"`
 	MobileDuty   int               `json:"mobileDuty,omitempty"`
@@ -36,6 +38,12 @@ func standard() policy {
 	return policy{Algorithm: "pbkdf2", MobileBudget: 4000, MobileDuty: 70, Work: 450, PerIP: 45, PerSession: 15, PerSubject: 10, PerMinute: 900, PerDay: 50000, Boost: 50, StepUp: 85, Rollout: 100, TTL: 120}
 }
 func (p policy) validate() error {
+	if p.Cost != nil && (*p.Cost < 0 || *p.Cost > 30) {
+		return invalid("业务成本分应为 0 到 30")
+	}
+	if p.Guard != nil && !p.Guard.valid(p.Rollout) {
+		return invalid("自动回滚需要 1–99% 灰度、5–10000 个样本和有效的百分比阈值")
+	}
 	if p.Work < 100 || p.Work > 2500 || p.TTL < 30 || p.TTL > 300 || p.Cooldown < 0 || p.Cooldown > 3600 {
 		return invalid("计算量、有效期或冷却时间超出范围")
 	}
@@ -172,7 +180,7 @@ func (a *App) sites(w http.ResponseWriter, r *http.Request, p principal) (any, e
 		}
 		out = append(out, s)
 	}
-	return object{"sites": out, "defaults": standard()}, rows.Err()
+	return object{"sites": out, "defaults": standard(), "templates": businessTemplates()}, rows.Err()
 }
 func (a *App) createSite(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
 	if !p.owner() {
@@ -213,6 +221,10 @@ func (a *App) editSite(w http.ResponseWriter, r *http.Request, p principal) (any
 	if e := a.reauth(r.Context(), p, b.Code); e != nil {
 		return nil, e
 	}
+	estimate, err := a.replay(r.Context(), s, 7, "")
+	if err != nil {
+		return nil, err
+	}
 	e := a.db.tx(r.Context(), func(t *sql.Tx) error {
 		old, e := loadSite(t, id)
 		if e != nil {
@@ -238,6 +250,9 @@ func (a *App) editSite(w http.ResponseWriter, r *http.Request, p principal) (any
 			return e
 		}
 		if _, e = t.Exec("INSERT INTO policies VALUES(?,?,?,?,?)", id, s.Version, asJSON(s.Policy), p.Name, stamp()); e != nil {
+			return e
+		}
+		if e = recordLaunch(t, old, s, estimate); e != nil {
 			return e
 		}
 		return audit(t, p.Name, id, "site.updated", object{"before": old, "after": s})

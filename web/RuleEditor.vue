@@ -3,14 +3,7 @@ import { Plus, ChevronUp, ChevronDown, Trash2, ListFilter } from '@lucide/vue'
 import { canEdit, type Policy, type CustomRule } from './app'
 defineProps<{ disabled: boolean }>()
 const current = defineModel<Policy>({ required: true })
-const options = {
-  ip: 'IP 额度使用率 %',
-  session: '会话额度使用率 %',
-  subject: '对象额度使用率 %',
-  score: '综合风险分',
-  recent: '近 10 分钟异常次数',
-  abuse: '近 10 分钟确认滥用次数',
-}
+import ConditionGroup from './ConditionGroup.vue'
 function add() {
   const list = (current.value.rules ??= [])
   let i = list.length + 1
@@ -28,8 +21,13 @@ function move(i: number, n: number) {
   const list = current.value.rules!
   list.splice(i + n, 0, list.splice(i, 1)[0])
 }
-function addCondition(rule: CustomRule) {
-  rule.conditions.push({ signal: 'session', op: 'gte', value: 40 })
+function formatUTC(at?: number) {
+  return at ? new Date(at * 1000).toISOString().slice(0, 16) : ''
+}
+function setDate(rule: CustomRule, key: 'starts' | 'expires', e: Event) {
+  const v = (e.target as HTMLInputElement).value
+  if (!v) delete rule[key]
+  else rule[key] = Date.parse(v + 'Z') / 1000
 }
 </script>
 <template>
@@ -111,42 +109,41 @@ function addCondition(rule: CustomRule) {
           <option value="deny">拒绝请求</option>
         </select>
       </div>
-      <div class="criteria" v-for="(c, n) in rule.conditions" :key="n">
-        <select v-model="c.signal" aria-label="信号">
-          <option v-for="(name, key) in options" :value="key" :key="key">{{ name }}</option>
-        </select>
-        <select v-model="c.op" aria-label="比较方式">
-          <option value="gte">大于等于</option>
-          <option value="lt">小于</option>
-          <option value="eq">等于</option>
-        </select>
-        <input
-          type="number"
-          v-model.number="c.value"
-          aria-label="条件阈值"
-          required
-          min="0"
-          max="100000000"
-        />
-        <button
-          type="button"
-          class="icon-btn flat"
-          :disabled="rule.conditions.length === 1"
-          aria-label="删除条件"
-          @click="rule.conditions.splice(n, 1)"
-        >
-          <Trash2 />
-        </button>
-      </div>
-      <button
-        type="button"
-        class="link"
-        :disabled="rule.conditions.length >= 6"
-        @click="addCondition(rule)"
-      >
-        <Plus />
-        增加条件
-      </button>
+      <ConditionGroup :group="rule" :depth="1" />
+      <details>
+        <summary>
+          生效时段与自动失效（UTC）{{
+            rule.expires && rule.expires * 1000 <= Date.now() ? ' · 已失效' : ''
+          }}
+        </summary>
+        <div class="form-grid">
+          <label class="field">
+            生效时间
+            <input
+              type="datetime-local"
+              :value="formatUTC(rule.starts)"
+              @change="setDate(rule, 'starts', $event)"
+            />
+          </label>
+          <label class="field">
+            失效时间
+            <input
+              type="datetime-local"
+              :value="formatUTC(rule.expires)"
+              @change="setDate(rule, 'expires', $event)"
+            />
+          </label>
+          <label class="field">
+            每日开始
+            <input type="time" v-model="rule.from" />
+          </label>
+          <label class="field">
+            每日结束
+            <input type="time" v-model="rule.until" />
+          </label>
+        </div>
+        <p class="small">留空不限制。每日时段支持跨午夜，包含开始时刻，不含结束时刻。</p>
+      </details>
     </fieldset>
   </section>
 </template>
@@ -163,11 +160,6 @@ h2 {
   border-radius: 10px;
   gap: 13px;
 }
-.criteria {
-  display: grid;
-  grid-template-columns: minmax(200px, 2fr) minmax(125px, 1fr) minmax(75px, 1fr) 36px;
-  gap: 8px;
-}
 .order {
   border-radius: 8px;
   background: #e2ebff;
@@ -175,12 +167,6 @@ h2 {
   padding: 5px 11px;
 }
 @media (max-width: 720px) {
-  .criteria {
-    grid-template-columns: 1fr 76px 36px;
-  }
-  .criteria select:first-child {
-    grid-column: 1/-1;
-  }
   .rule-box {
     padding: 12px;
   }

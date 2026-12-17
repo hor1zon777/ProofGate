@@ -76,7 +76,7 @@ func openDB(path string, init bool) (*database, error) {
 	if e = checkSchema(w); e != nil {
 		return nil, e
 	}
-	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema + securitySchema); e != nil {
+	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema + securitySchema + evaluationSchema); e != nil {
 		return nil, e
 	}
 	// v1.0 wrote every metric inline. Mark those rows as already counted.
