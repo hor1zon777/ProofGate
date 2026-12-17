@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"github.com/pquerna/otp/totp"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 
 func TestRulePriorityAndSimulation(t *testing.T) {
 	a := testApp(t)
-	cookie := owner(t, a)
+	cookie, secret := ownerFixture(t, a)
 	s, e := loadSite(a.db.read, demoID)
 	must(t, e)
 	b := demoInput()
@@ -35,7 +36,15 @@ func TestRulePriorityAndSimulation(t *testing.T) {
 	if stored.Policy.Overrides != nil {
 		t.Fatal("simulation published")
 	}
-	s = parse[site](t, request(a, "POST", path, s, "", cookie))
+	if w := request(a, "POST", path, s, "", cookie); w.Code != 400 {
+		t.Fatal("publication without OTP")
+	}
+	code, e := totp.GenerateCode(secret, time.Now())
+	must(t, e)
+	input, e := jsonValue[object](asJSON(s))
+	must(t, e)
+	input["code"] = code
+	s = parse[site](t, request(a, "POST", path, input, "", cookie))
 	b.Operation = random(16)
 	if _, err := a.issue(t.Context(), s, b); err == nil || err.Error() != "step_up_required" {
 		t.Fatal(err)

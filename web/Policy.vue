@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
 import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
+import OTP from './OTP.vue'
+const code = ref('')
 import Modal from './Modal.vue'
 import RuleEditor from './RuleEditor.vue'
 import Reviews from './Reviews.vue'
@@ -169,6 +171,7 @@ watch(
   { immediate: true },
 )
 function open(m: string) {
+  code.value = ''
   error.value = ''
   modal.value = m
 }
@@ -187,7 +190,7 @@ async function commit() {
       if (policy.overrides)
         for (const action of Object.keys(policy.overrides))
           if (!s.actions.includes(action)) delete policy.overrides[action]
-      await api('sites/' + s.id, { ...s, policy })
+      await api('sites/' + s.id, { ...s, policy, code: code.value })
       await refreshSites()
       reset()
       notify('策略已发布')
@@ -484,6 +487,7 @@ function showHistory(record: RecordItem) {
               <b style="overflow-wrap: anywhere; max-width: 65%">{{ field.before }} → {{ field.after }}</b>
             </div>
           </div>
+          <OTP v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)" v-model="code" />
           <p v-if="canEdit" class="notice warn">
             <CircleHelp />
             新策略会立即生效，进行中的验证需重新开始。回滚仅恢复风控参数，不改变站点来源和密钥。

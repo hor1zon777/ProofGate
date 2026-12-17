@@ -85,12 +85,22 @@ func (a *App) cookieName() string {
 func (a *App) setCookie(w http.ResponseWriter, val string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: a.cookieName(), Value: val, Path: "/", Secure: strings.HasPrefix(a.AdminOrigin, "https:"), HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
-func createSession(t *sql.Tx, uid string) (string, error) {
-	token := random(32)
-	if _, e := t.Exec("INSERT INTO sessions VALUES(?,?,?,?)", digest(token), uid, stamp()+8*3600, stamp()); e != nil {
+func createSession(t *sql.Tx, uid string, r *http.Request, method string) (string, error) {
+	s, e := securityConfig(t)
+	if e != nil {
 		return "", e
 	}
-	_, e := t.Exec("DELETE FROM sessions WHERE user_id=? AND digest NOT IN (SELECT digest FROM sessions WHERE user_id=? ORDER BY expires DESC, rowid DESC LIMIT 5)", uid, uid)
+	if e = recordLogin(t, r, uid, method); e != nil {
+		return "", e
+	}
+	token := random(32)
+	if _, e := t.Exec("INSERT INTO sessions VALUES(?,?,?,?)", digest(token), uid, stamp()+s.Hours*3600, stamp()); e != nil {
+		return "", e
+	}
+	if _, e = t.Exec("INSERT INTO session_info SELECT ?,?,?,device,ip FROM login_log WHERE user_id=? ORDER BY id DESC LIMIT 1", digest(token), random(16), stamp(), uid); e != nil {
+		return "", e
+	}
+	_, e = t.Exec("DELETE FROM sessions WHERE user_id=? AND digest NOT IN (SELECT digest FROM sessions WHERE user_id=? ORDER BY rowid DESC LIMIT 5)", uid, uid)
 	return token, e
 }
 func (a *App) auth(r *http.Request) (principal, error) {
@@ -99,16 +109,20 @@ func (a *App) auth(r *http.Request) (principal, error) {
 	if e != nil || len(c.Value) != 43 {
 		return p, unauth
 	}
+	s, e := securityConfig(a.db.read)
+	if e != nil {
+		return p, e
+	}
 	var seen int64
 	hash := digest(c.Value)
-	e = a.db.read.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.role,u.site,u.grants,s.seen FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.digest=? AND u.active=1 AND s.expires>? AND s.seen>?`, hash, stamp(), stamp()-1800).Scan(&p.ID, &p.Name, &p.Role, &p.Site, &p.Grants, &seen)
+	e = a.db.read.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.role,u.site,u.grants,s.seen FROM sessions s JOIN users u ON u.id=s.user_id JOIN session_info i ON i.digest=s.digest WHERE s.digest=? AND u.active=1 AND s.expires>? AND s.seen>? AND i.started>?`, hash, stamp(), stamp()-60*s.Idle, stamp()-3600*s.Hours).Scan(&p.ID, &p.Name, &p.Role, &p.Site, &p.Grants, &seen)
 	if errors.Is(e, sql.ErrNoRows) {
 		return p, unauth
 	}
 	if e != nil {
 		return p, e
 	}
-	if seen < stamp()-60 {
+	if seen < stamp()-min(60, s.Idle*10) && r.URL.RawQuery != "count=1" {
 		_, e = a.db.write.ExecContext(r.Context(), "UPDATE sessions SET seen=? WHERE digest=?", stamp(), hash)
 	}
 	return p, e
@@ -240,7 +254,7 @@ func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, in
 			return err
 		}
 		if install == nil || install.selected.AdminOrigin == r.Header.Get("Origin") {
-			session, err = createSession(t, uid)
+			session, err = createSession(t, uid, r, "activation")
 			if err != nil {
 				return err
 			}
@@ -256,7 +270,7 @@ func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, in
 			return object{"success": true, "redirect": a.AdminOrigin + "/admin"}, nil
 		}
 	}
-	a.setCookie(w, session, 8*3600)
+	a.setCookie(w, session, 168*3600)
 	return object{"success": true}, nil
 }
 
@@ -285,20 +299,45 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	pwd := hashPassword(b.Password, salt)
 	secret, _ := unseal(a.key("otp"), otp, []byte(uid))
 	step := validStep(string(secret), b.Code, last)
-	if e != nil || !hmac.Equal(pwd, hash) || step == 0 {
-		report(a.db.tx(r.Context(), func(t *sql.Tx) error { return audit(t, "system", "", "login.denied", b.Name) }))
+	method := "totp"
+	if step == 0 && generationRE.MatchString(b.Code) {
+		method = "recovery"
+	}
+	if method == "recovery" && e == nil {
+		var valid bool
+		if err := a.db.read.QueryRow("SELECT EXISTS(SELECT 1 FROM recovery_codes WHERE user_id=? AND hash=?)", uid, digest(b.Code)).Scan(&valid); err != nil {
+			return nil, err
+		}
+		if !valid {
+			method = "failed"
+		}
+	}
+	if e != nil || !hmac.Equal(pwd, hash) || step == 0 && method != "recovery" {
+		report(a.db.tx(r.Context(), func(t *sql.Tx) error {
+			if uid != "" {
+				if err := recordLogin(t, r, uid, "failed"); err != nil {
+					return err
+				}
+			}
+			return audit(t, "system", "", "login.denied", b.Name)
+		}))
 		return nil, badLogin
 	}
 	var session string
 	e = a.db.tx(r.Context(), func(t *sql.Tx) error {
-		res, err := t.Exec("UPDATE users SET last_step=?,last_login=? WHERE id=? AND active=1 AND last_step<? AND password=?", step, stamp(), uid, step, hash)
+		if method == "recovery" {
+			if err := useRecovery(t, uid, b.Code); err != nil {
+				return badLogin
+			}
+		}
+		res, err := t.Exec("UPDATE users SET last_step=max(last_step,?),last_login=? WHERE id=? AND active=1 AND (last_step<? OR ?=0) AND password=?", step, stamp(), uid, step, step, hash)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return badLogin
 		}
-		session, err = createSession(t, uid)
+		session, err = createSession(t, uid, r, method)
 		if err != nil {
 			return err
 		}
@@ -307,13 +346,31 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	a.setCookie(w, session, 8*3600)
+	a.setCookie(w, session, 168*3600)
 	return object{"success": true}, nil
 }
 
+func useRecovery(t *sql.Tx, uid, code string) error {
+	res, e := t.Exec("DELETE FROM recovery_codes WHERE user_id=? AND hash=?", uid, digest(code))
+	if e != nil {
+		return e
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return badOTP
+	}
+	return nil
+}
 func (a *App) reauth(ctx context.Context, p principal, code string) error {
 	if !a.limiter.allow("mfa:"+p.ID, 8, 2*time.Minute) {
 		return limited
+	}
+	if generationRE.MatchString(code) {
+		return a.db.tx(ctx, func(t *sql.Tx) error {
+			if e := useRecovery(t, p.ID, code); e != nil {
+				return e
+			}
+			return audit(t, p.Name, "", "recovery.used", nil)
+		})
 	}
 	var otp []byte
 	var last int64
@@ -387,7 +444,7 @@ func (a *App) users(w http.ResponseWriter, r *http.Request, p principal) (any, e
 	return rowJSON(rows)
 }
 
-var backupPerms = []string{"list", "create", "export", "import", "delete", "restore", "plan"}
+var backupPerms = []string{"list", "create", "export", "import", "delete", "restore", "plan", "approve"}
 
 func (a *App) invite(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
 	if !p.owner() {
@@ -427,7 +484,7 @@ func (a *App) invite(w http.ResponseWriter, r *http.Request, p principal) (any, 
 	}
 	token := random(32)
 	expires := stamp() + 1800
-	e := a.db.tx(r.Context(), func(t *sql.Tx) error {
+	e := a.approved(r.Context(), p, "invite", object{"name": b.Name, "role": b.Role, "site": b.Site, "grants": b.Grants}, func(t *sql.Tx) error {
 		if _, e := t.Exec("DELETE FROM invites WHERE expires<=?", stamp()); e != nil {
 			return e
 		}
@@ -460,13 +517,26 @@ func (a *App) toggleUser(w http.ResponseWriter, r *http.Request, p principal) (a
 	if e := a.reauth(r.Context(), p, b.Code); e != nil {
 		return nil, e
 	}
-	e := a.db.tx(r.Context(), func(t *sql.Tx) error {
+	e := a.approved(r.Context(), p, "toggle", object{"id": uid, "active": b.Active}, func(t *sql.Tx) error {
 		var name string
 		if err := t.QueryRow("UPDATE users SET active=? WHERE id=? AND role!='owner' RETURNING name", b.Active, uid).Scan(&name); err != nil {
 			return notFound
 		}
 		if _, err := t.Exec("DELETE FROM sessions WHERE user_id=?", uid); err != nil {
 			return err
+		}
+		s, err := securityConfig(t)
+		if err != nil {
+			return err
+		}
+		if s.Members || s.Restore {
+			var count int
+			if err = t.QueryRow("SELECT count(*) FROM users WHERE active=1 AND role='backup' AND instr(','||grants||',',',approve,')>0").Scan(&count); err != nil {
+				return err
+			}
+			if count == 0 {
+				return invalid("请保留至少一位独立审批人")
+			}
 		}
 		return audit(t, p.Name, "", "account.status", object{"name": name, "active": b.Active})
 	})

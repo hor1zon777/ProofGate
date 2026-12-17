@@ -439,8 +439,16 @@ func (a *App) backupAction(w http.ResponseWriter, r *http.Request, p principal) 
 			return nil, invalid("请先试恢复并确认备份编号")
 		}
 	}
+	if action == "delete" && b.Confirm != id {
+		return nil, invalid("请输入完整备份编号以确认删除")
+	}
 	if action == "delete" || action == "export" || action == "restore" {
 		if e := a.reauth(r.Context(), p, b.Code); e != nil {
+			return nil, e
+		}
+	}
+	if action == "restore" {
+		if e := a.approved(r.Context(), p, "restore", id, func(*sql.Tx) error { return nil }); e != nil {
 			return nil, e
 		}
 	}

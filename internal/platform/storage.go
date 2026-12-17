@@ -76,7 +76,7 @@ func openDB(path string, init bool) (*database, error) {
 	if e = checkSchema(w); e != nil {
 		return nil, e
 	}
-	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema); e != nil {
+	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema + securitySchema); e != nil {
 		return nil, e
 	}
 	// v1.0 wrote every metric inline. Mark those rows as already counted.
@@ -173,6 +173,7 @@ func (a *App) cleanup(ctx context.Context) {
 	}
 	// Bound work per tick. Long-term reports use aggregates, not raw events.
 	for table, cutoff := range map[string]string{
+		"ceremonies": "expires", "login_log": "at+7776000", "approvals": "expires+7776000",
 		"incidents": "nullif(closed,0)+7776000", "sessions": "expires", "invites": "expires", "buckets": "expires", "bans": "until_at",
 		"decisions": "at+2592000", "feedback": "at+2592000", "flows": "created+2592000", "metrics": "hour+31536000",
 	} {

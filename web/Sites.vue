@@ -95,6 +95,7 @@ async function submit() {
       await api('sites/' + s.id, {
         ...s,
         ...fields,
+        code: code.value,
         policy: { ...s.policy, overrides },
         active: form.value.active,
       })
@@ -273,6 +274,7 @@ async function saveKey() {
             @click="form.active = !form.active"
           ></button>
         </div>
+        <OTP v-if="mode === 'edit'" v-model="code" />
         <p v-if="mode === 'edit'" class="notice warn">
           保存后将更新策略版本，所有未完成的验证需要重新开始。
         </p>

@@ -184,6 +184,14 @@ curl -fsS http://127.0.0.1:8787/healthz
 **首次部署后请单独保管 `master.key`。** 它保护签名、动态口令和备份。备份包不含主密钥，丢失后无法从包中恢复。在线 SQLite 文件本身未做全库加密，需要时使用系统磁盘加密。
 
 <a id="https"></a>
+## 安全中心
+
+在管理端使用 HTTPS 域名或本机 `localhost`，通过支持 WebAuthn JSON 接口的浏览器绑定通行密钥。验证器需要支持可发现凭据和用户验证。每个账号最多绑定 12 枚，换域名前请确认密码和动态口令可用。生成的 10 个恢复码只显示一次，重新生成会立即替换旧码。恢复码可在登录和敏感操作中替代动态口令，使用后失效。
+
+每个账号最多保留 5 个会话，默认空闲 30 分钟、最长 8 小时。可分别设为 1–1440 分钟和 1–168 小时。管理端网段接受空白分隔的 IPv4 / IPv6 CIDR，留空不限制。可信反向代理应覆盖 `X-Real-IP`。登录失败、新设备或地址、使用恢复码登录会记录在安全中心，保留 90 天。设备名来自浏览器，仅供识别。
+
+策略发布、站点修改、密钥轮换、备份下载、删除和恢复要求新口令。删除备份需输入完整备份编号。双人审批默认关闭。先邀请一名备份管理员并勾选「双人审批」，待对方激活后，按需开启正式恢复、成员邀请与启停审批。开启任一项后，修改安全设置也需审批。申请人先提交操作，由另一位有权限的成员在安全中心核对并批准，再在申请发起后 10 分钟内使用新口令提交相同参数。若无可用审批人或网段配置导致无法访问，请参阅[恢复手册](docs/RECOVERY.md)。
+
 ## HTTPS 与反向代理
 
 以下配置假设 Nginx 与 ProofGate 位于同一主机，且 Nginx 直接接收客户端的 HTTPS 请求。请提前配置 DNS 和 TLS 证书。建议为管理域名单独设置网络访问限制。
@@ -278,6 +286,6 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-修改 Rust 计算模块时，执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`，再重新打包。Windows 开发机运行 `.\scripts\release.ps1` 可生成 Windows、Linux amd64、源码包及 SHA-256 清单，输出目录为 `release/ProofGate-v1.5/`。
+修改 Rust 计算模块时，执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`，再重新打包。Windows 开发机运行 `.\scripts\release.ps1` 可生成 Windows、Linux amd64、源码包及 SHA-256 清单，输出目录为 `release/ProofGate-v1.6/`。
 
 [版本记录](CHANGELOG.md) · [后续规划](ROADMAP.md) · [设计说明](DESIGN.md) · [验证与运行边界](docs/VERIFICATION.md)

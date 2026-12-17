@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import QrcodeVue from 'qrcode.vue'
+import { passkey } from './passkey'
 import VersionBadge from './VersionBadge.vue'
 import {
   ArrowRight,
@@ -48,6 +49,18 @@ function back() {
   code.value = ''
   error.value = ''
   copied.value = false
+}
+async function withKey() {
+  busy.value = true
+  error.value = ''
+  try {
+    await passkey()
+    emit('done')
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    busy.value = false
+  }
 }
 async function submit() {
   busy.value = true
@@ -307,10 +320,10 @@ async function copyKey() {
               v-model.trim="code"
               type="text"
               inputmode="numeric"
-              pattern="[0-9]{6}"
+              :pattern="invite ? '[0-9]{6}' : '[0-9]{6}|[A-Za-z0-9_\\-]{22}'"
               autocomplete="one-time-code"
-              maxlength="6"
-              placeholder="输入验证器中的 6 位口令"
+              maxlength="22"
+              :placeholder="invite ? '输入验证器中的 6 位口令' : '6 位口令或一次性恢复码'"
               required
             />
           </label>
@@ -318,6 +331,9 @@ async function copyKey() {
             <LoaderCircle class="spin" v-if="busy" />
             {{ invite ? '完成设置' : '登录' }}
             <ArrowRight v-if="!busy" />
+          </button>
+          <button type="button" v-if="!invite" class="btn big" @click="withKey" :disabled="busy">
+            使用通行密钥登录
           </button>
         </form>
       </div>

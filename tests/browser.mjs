@@ -24,7 +24,7 @@ async function port() {
   return p
 }
 const address = '127.0.0.1:' + (await port()),
-  origin = 'http://' + address
+  origin = 'http://' + address.replace('127.0.0.1', 'localhost')
 const program = resolve(
   process.env.POW_BINARY ||
     'artifacts/browser-bin/proofgate' + (process.platform === 'win32' ? '.exe' : ''),
@@ -85,7 +85,7 @@ try {
     if (page.url().startsWith(origin + '/admin')) {
       const badge = page.locator('.version-badge')
       await badge.waitFor({ state: 'visible' })
-      assert.equal(await badge.innerText(), 'v1.5')
+      assert.equal(await badge.innerText(), 'v1.6')
     }
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
@@ -106,6 +106,47 @@ try {
   await page.locator('input[inputmode=numeric]').fill(totp(key, -1))
   await click('完成设置')
   await page.locator('.trend canvas').waitFor()
+  await nav('安全中心')
+  await click('生成恢复码')
+  await page.locator('dialog input').fill(totp(key))
+  await click('确认生成恢复码')
+  const codes = (await page.locator('dialog pre').innerText()).trim().split('\n')
+  assert.equal(codes.length, 10)
+  await click('已保存恢复码')
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('WebAuthn.enable')
+  const authenticator = async () =>
+    cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2',
+        transport: 'internal',
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    })
+  const first = await authenticator()
+  await click('绑定通行密钥')
+  await page.getByLabel('验证器名称').fill('设备 A')
+  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await click('确认绑定通行密钥')
+  await text('设备 A')
+  await cdp.send('WebAuthn.removeVirtualAuthenticator', first)
+  await authenticator()
+  await click('绑定通行密钥')
+  await page.getByLabel('验证器名称').fill('设备 B')
+  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await click('确认绑定通行密钥')
+  await text('设备 B')
+  await snap('security')
+  await mobile()
+  await snap('security-mobile')
+  await desktop()
+  await click('退出登录')
+  await click('使用通行密钥登录')
+  await page.locator('.trend canvas').waitFor()
+  console.log('PASS passkey registration, login and recovery codes')
   await page.goto(origin)
   const widget = page.frameLocator('iframe').getByRole('button')
   await widget.waitFor()
@@ -261,6 +302,7 @@ try {
   await page.locator('select[aria-label="选择站点"]').selectOption(id)
   await page.locator('input[type=number]').first().fill('320')
   await click('发布策略')
+  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
   await click('确认发布')
   await page.getByText(/v2 · 运行中/).waitFor()
   await snap('policy')
@@ -281,6 +323,7 @@ try {
   await page.getByText('正常 / —', { exact: true }).first().waitFor()
   await click('版本历史')
   await page.getByText('查看与回滚').first().click()
+  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
   await click('回滚到此版本')
   await page.getByText(/v3 · 运行中/).waitFor()
   await click('封禁名单')
@@ -296,6 +339,7 @@ try {
   ]) {
     await page.getByLabel('计算算法', { exact: true }).selectOption(method)
     await click('发布策略')
+    await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
     await click('确认发布')
     await text('v' + ver + ' · 运行中')
     const guest = await context.newPage()
@@ -382,7 +426,7 @@ try {
   await click('继续正式恢复')
   const confirmation = await page.locator('dialog code').textContent()
   await page.locator('dialog input').first().fill(confirmation)
-  await page.locator('dialog input').last().fill(totp(key))
+  await page.locator('dialog input').last().fill(codes.pop())
   await click('确认正式恢复')
   await text('登录控制台')
   await snap('login')

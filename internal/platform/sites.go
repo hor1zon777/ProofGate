@@ -195,15 +195,22 @@ func (a *App) editSite(w http.ResponseWriter, r *http.Request, p principal) (any
 	if !p.edit(id) {
 		return nil, denied
 	}
-	var s site
-	if e := decode(r, &s); e != nil {
+	var b struct {
+		site
+		Code string
+	}
+	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
+	s := b.site
 	if id != s.ID {
 		return nil, invalid("站点不匹配")
 	}
 	s.Name = strings.TrimSpace(s.Name)
 	if e := s.validate(); e != nil {
+		return nil, e
+	}
+	if e := a.reauth(r.Context(), p, b.Code); e != nil {
 		return nil, e
 	}
 	e := a.db.tx(r.Context(), func(t *sql.Tx) error {

@@ -100,6 +100,7 @@ export const roleGrants: Record<string, string> = {
   delete: '删除',
   restore: '试恢复与恢复',
   plan: '管理计划与保留',
+  approve: '双人审批（含成员授权与安全设置）',
 }
 export const app = reactive<{
   alertCount: number

@@ -351,6 +351,12 @@ func (a *App) Handler() http.Handler {
 	api("POST /api/enroll", a.enroll)
 	api("POST /api/register", a.register)
 	api("POST /api/login", a.login)
+	api("POST /api/passkey/start", a.passkeyStart)
+	api("POST /api/passkey/finish/{id}", a.passkeyFinish)
+	admin("POST /api/security/passkeys/start", a.keyStart)
+	admin("POST /api/security/passkeys/finish/{id}", a.keyFinish)
+	admin("GET /api/security", a.security)
+	admin("POST /api/security/{action}", a.securityAction)
 	api("GET /api/session", a.session)
 	api("POST /api/logout", a.logout)
 	admin("GET /api/users", a.users)
@@ -431,6 +437,19 @@ func (a *App) boundary(next http.Handler) http.Handler {
 		} else if host.Scheme == "https" && r.TLS == nil {
 			http.Error(w, "HTTPS required", 400)
 			return
+		}
+		if isAdmin {
+			a.mu.RLock()
+			s, e := securityConfig(a.db.read)
+			a.mu.RUnlock()
+			if e != nil {
+				fail(w, busy)
+				return
+			}
+			if !s.allows(clientIP(r)) {
+				fail(w, denied)
+				return
+			}
 		}
 		if host.Scheme == "https" {
 			w.Header().Set("Strict-Transport-Security", "max-age=31536000")

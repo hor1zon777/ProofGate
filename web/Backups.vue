@@ -247,7 +247,7 @@ async function submit() {
       await load()
       return
     } else {
-      await api(endpoint, { code: code.value, pinned: !current.value?.pinned })
+      await api(endpoint, { code: code.value, confirm: confirm.value, pinned: !current.value?.pinned })
       result = action === 'check' ? '备份完整性和外键检查均通过' : titles[action] + '已完成'
     }
     open()
@@ -645,8 +645,8 @@ function doNow(action: string, item: Item) {
           <br />
           {{ time(current.created) }} · {{ current.note || kinds[current.kind] }}
         </div>
-        <template v-if="mode === 'restore'">
-          <div class="notice danger">
+        <template v-if="mode === 'restore' || mode === 'delete'">
+          <div v-if="mode === 'restore'" class="notice danger">
             <CircleAlert />
             将以该快照替换实例
             {{ data?.instance }}
@@ -683,7 +683,7 @@ function doNow(action: string, item: Item) {
           v-else-if="['plan', 'manual', 'import', 'export', 'delete', 'restore'].includes(mode)"
           class="btn"
           :class="mode === 'delete' || mode === 'restore' ? 'destructive' : 'primary'"
-          :disabled="mode === 'restore' && confirm !== current?.id"
+          :disabled="['restore', 'delete'].includes(mode) && confirm !== current?.id"
         >
           {{ mode === 'plan' ? '保存计划' : mode === 'manual' ? '开始备份' : '确认' + titles[mode] }}
         </button>

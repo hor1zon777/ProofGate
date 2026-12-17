@@ -1,0 +1,362 @@
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { ShieldCheck, Fingerprint, Monitor, History, TriangleAlert, KeyRound } from '@lucide/vue'
+import { api, notify, time, errorText } from './app'
+import { passkey } from './passkey'
+import Modal from './Modal.vue'
+import OTP from './OTP.vue'
+
+type Login = {
+  id: number
+  at: number
+  name: string
+  device: string
+  ip: string
+  method: string
+  alert: string
+  handler: string
+  result: string
+}
+type Security = {
+  settings?: { idle: number; hours: number; members: boolean; restore: boolean; networks: string }
+  sessions: { id: string; started: number; seen: number; device: string; ip: string; current: number }[]
+  keys: { id: string; created: number; label: string }[]
+  remaining: number
+  alerts: Login[]
+  history: Login[]
+  requests: {
+    id: string
+    name: string
+    action: string
+    target: string
+    state: string
+    reviewer: string
+    expires: number
+    eligible: number
+  }[]
+}
+const methods: Record<string, string> = {
+  totp: '动态口令',
+  activation: '激活账户',
+  passkey: '通行密钥',
+  failed: '登录失败',
+  recovery: '恢复码',
+}
+const actions: Record<string, string> = {
+  settings: '修改安全设置',
+  invite: '授予成员权限',
+  restore: '恢复备份',
+  toggle: '修改账户状态',
+}
+const statuses: Record<string, string> = {
+  pending: '等待审批',
+  approved: '已批准，等待执行',
+  rejected: '已拒绝',
+  used: '已执行授权',
+}
+const titles: Record<string, string> = {
+  settings: '保存安全设置',
+  bind: '绑定通行密钥',
+  remove: '移除通行密钥',
+  codes: '生成恢复码',
+  resolve: '处理异常登录',
+  approve: '审批申请',
+  revoke: '撤销会话',
+  show: '请保存恢复码',
+}
+const data = ref<Security>(),
+  error = ref(''),
+  busy = ref(false),
+  mode = ref(''),
+  id = ref(''),
+  code = ref(''),
+  label = ref(''),
+  confirm = ref(''),
+  result = ref(''),
+  codes = ref<string[]>([])
+async function load() {
+  try {
+    data.value = await api('security')
+  } catch (e) {
+    error.value = errorText(e)
+  }
+}
+function open(action = '', target = '', text = '') {
+  mode.value = action
+  id.value = target
+  label.value = text
+  code.value = confirm.value = error.value = result.value = ''
+  codes.value = []
+}
+async function submit() {
+  busy.value = true
+  error.value = ''
+  try {
+    if (mode.value === 'bind') await passkey(label.value, code.value)
+    else {
+      const response = await api<{ codes?: string[] }>('security/' + mode.value, {
+        id: id.value,
+        code: code.value,
+        result: result.value,
+        confirm: confirm.value,
+        settings: mode.value === 'settings' ? data.value?.settings : undefined,
+      })
+      if (response.codes) {
+        codes.value = response.codes
+        mode.value = 'show'
+        await load()
+        return
+      }
+      if (
+        mode.value === 'revoke' &&
+        (id.value === 'all' || data.value?.sessions.some((s) => s.id === id.value && s.current))
+      ) {
+        location.reload()
+        return
+      }
+    }
+    open()
+    notify('安全中心已更新')
+    await load()
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(load)
+</script>
+<template>
+  <div class="page-head">
+    <div>
+      <h1>安全中心</h1>
+      <p>管理登录方式、活跃会话与敏感操作</p>
+    </div>
+  </div>
+  <div v-if="error && !mode" class="notice danger">{{ error }}</div>
+  <div v-if="data" class="stack security">
+    <section class="card pad stack">
+      <div class="spread wrap">
+        <h2 class="row">
+          <Fingerprint />
+          通行密钥
+        </h2>
+        <button class="btn primary" @click="open('bind')">绑定通行密钥</button>
+      </div>
+      <p>
+        可添加支持用户验证的 Windows Hello、Touch ID、Face ID 或 FIDO2 安全密钥。密码与动态口令仍可登录。
+      </p>
+      <div v-for="k in data.keys" :key="k.id" class="spread wrap">
+        <div>
+          <b>{{ k.label }}</b>
+          · {{ time(k.created) }}
+          <p class="small">{{ k.id }}</p>
+        </div>
+        <button class="btn" @click="open('remove', k.id, k.label)">移除</button>
+      </div>
+      <div class="spread wrap">
+        <div>
+          <h2 class="row">
+            <KeyRound />
+            一次性恢复码
+          </h2>
+          <p>剩余 {{ data.remaining }} 个。遗失验证器时可代替动态口令。</p>
+        </div>
+        <button class="btn" @click="open('codes')">生成恢复码</button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-head wrap">
+        <h2 class="row">
+          <Monitor />
+          活跃会话
+        </h2>
+        <button class="btn" @click="open('revoke', 'all', '所有设备（包括当前设备）')">退出所有设备</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>登录设备</th>
+              <th>地址</th>
+              <th>登录时间</th>
+              <th>最近活动</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in data.sessions" :key="s.id">
+              <td class="device">
+                <b v-if="s.current" class="pill good">当前设备</b>
+                {{ s.device }}
+              </td>
+              <td>{{ s.ip }}</td>
+              <td>{{ time(s.started) }}</td>
+              <td>{{ time(s.seen) }}</td>
+              <td>
+                <button class="link" @click="open('revoke', s.id, s.ip + ' · ' + time(s.started))">
+                  撤销
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card pad stack">
+      <h2 class="row">
+        <TriangleAlert />
+        异常登录提醒
+      </h2>
+      <p v-if="!data.alerts.length">暂未发现异常登录。</p>
+      <div class="spread wrap" v-for="a in data.alerts" :key="a.id">
+        <div>
+          <b>{{ a.name }} · {{ a.alert }}</b>
+          <p>{{ time(a.at) }} · {{ a.ip }}</p>
+          <small>{{ a.device }}</small>
+        </div>
+        <span v-if="a.handler">{{ a.handler }} · {{ a.result }}</span>
+        <button v-else class="btn" @click="open('resolve', String(a.id), a.name + ' · ' + a.alert)">
+          处理
+        </button>
+      </div>
+    </section>
+    <section class="card pad stack">
+      <h2 class="row">
+        <ShieldCheck />
+        双人审批
+      </h2>
+      <p>申请有效期 10 分钟。获批后请申请人用新口令重新提交相同操作。</p>
+      <p v-if="!data.requests.length">暂无有效申请。</p>
+      <div v-for="v in data.requests" :key="v.id" class="spread wrap">
+        <div>
+          <b>{{ v.name }} · {{ actions[v.action] }}</b>
+          <p>{{ v.target }}</p>
+          <small>{{ v.id }} · 截止 {{ time(v.expires) }} · {{ statuses[v.state] }} {{ v.reviewer }}</small>
+        </div>
+        <button
+          class="btn"
+          v-if="v.eligible && v.state === 'pending'"
+          @click="open('approve', v.id, actions[v.action] + ' · ' + v.target)"
+        >
+          审批
+        </button>
+      </div>
+    </section>
+    <section class="card pad stack" v-if="data.settings">
+      <h2>管理端访问与审批设置</h2>
+      <div class="form-grid">
+        <label class="field">
+          空闲超时（分钟）
+          <input type="number" min="1" max="1440" v-model.number="data.settings.idle" />
+        </label>
+        <label class="field">
+          会话上限（小时）
+          <input type="number" min="1" max="168" v-model.number="data.settings.hours" />
+        </label>
+      </div>
+      <label class="field">
+        允许访问管理端的网段
+        <textarea
+          rows="2"
+          placeholder="每行一个 CIDR，例如 192.0.2.0/24，留空不限制"
+          v-model.trim="data.settings.networks"
+        />
+      </label>
+      <p>开启前请在成员与权限中授权独立审批人。开启后修改本页设置也需审批。</p>
+      <label class="check-line">
+        <input type="checkbox" v-model="data.settings.restore" />
+        正式恢复数据库需双人审批
+      </label>
+      <label class="check-line">
+        <input type="checkbox" v-model="data.settings.members" />
+        邀请成员与启停账户需双人审批
+      </label>
+      <div><button class="btn primary" @click="open('settings')">保存安全设置</button></div>
+    </section>
+    <section class="card">
+      <div class="card-head">
+        <h2 class="row">
+          <History />
+          最近登录记录
+        </h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>登录方式</th>
+              <th>地址</th>
+              <th>设备</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="v in data.history" :key="v.id">
+              <td>{{ time(v.at) }}</td>
+              <td>{{ methods[v.method] }}</td>
+              <td>{{ v.ip }}</td>
+              <td class="device">{{ v.device }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  <Modal v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
+    <div v-if="mode === 'show'" class="stack">
+      <p class="notice warn">只显示一次，请离线保存。每个恢复码只能使用一次。</p>
+      <pre class="info-block">{{ codes.join('\n') }}</pre>
+      <button class="btn" @click="open()">已保存恢复码</button>
+    </div>
+    <form v-else class="stack" @submit.prevent="submit">
+      <label v-if="mode === 'bind'" class="field">
+        验证器名称
+        <input v-model.trim="label" required maxlength="36" placeholder="例如 办公电脑" />
+      </label>
+      <p v-else-if="label" style="overflow-wrap: anywhere">{{ label }}</p>
+      <label v-if="mode === 'resolve'" class="field">
+        处理结果
+        <input v-model.trim="result" required maxlength="120" />
+      </label>
+      <label v-if="mode === 'approve'" class="field">
+        审批结果
+        <select v-model="result" required>
+          <option value="">请选择</option>
+          <option value="approved">批准</option>
+          <option value="rejected">拒绝</option>
+        </select>
+      </label>
+      <p v-if="mode === 'codes'" class="notice warn">将立即作废所有旧恢复码。</p>
+      <label v-if="mode === 'remove'" class="field">
+        输入完整编号以确认移除
+        <code style="overflow-wrap: anywhere">{{ id }}</code>
+        <input v-model.trim="confirm" required />
+      </label>
+      <OTP v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
+      <div v-if="error" class="notice danger">{{ error }}</div>
+      <div class="form-actions">
+        <button type="button" class="btn" @click="open()">取消</button>
+        <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
+      </div>
+    </form>
+  </Modal>
+</template>
+<style scoped>
+.security .device {
+  white-space: normal;
+  min-width: 230px;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+.security .spread > div,
+.security .spread > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.security p {
+  font-size: 13px;
+  line-height: 1.7;
+}
+</style>

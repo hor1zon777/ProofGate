@@ -8,12 +8,12 @@ const code = defineModel<string>({ required: true })
       v-model.trim="code"
       type="text"
       inputmode="numeric"
-      pattern="[0-9]{6}"
+      pattern="[0-9]{6}|[A-Za-z0-9_\-]{22}"
       autocomplete="one-time-code"
-      maxlength="6"
+      maxlength="22"
       placeholder="输入新的 6 位口令"
       required
     />
-    <small>请使用验证器中新生成的口令，每个口令只能使用一次。</small>
+    <small>可使用新的动态口令或一次性恢复码。</small>
   </label>
 </template>

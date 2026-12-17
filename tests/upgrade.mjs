@@ -35,6 +35,7 @@ async function start(binary) {
       text += data
       const match = text.match(/http:\/\/[^\s]+#invite=[\w-]{43}/)
       if (match) done(match[0])
+      else if (text.includes('完成初始化')) done('')
       else if (text.includes(origin + '/admin') && !text.includes('#invite=')) done('')
     })
   })
@@ -59,7 +60,6 @@ function code(secret, offset) {
 }
 try {
   const link = await start(previous)
-  assert.ok(link)
   const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
   const executablePath =
     process.env.CHROME_PATH ||
@@ -81,10 +81,15 @@ try {
     assert.equal(resp.status(), 200, path)
     return resp.json()
   }
-  const token = link.split('#invite=')[1]
-  const { secret } = await post('enroll', { token })
   const pwd = randomBytes(24).toString('hex')
-  await post('register', { token, password: pwd, code: code(secret, -1) })
+  const setup = link ? { token: link.split('#invite=')[1] } : { origin, name: 'admin' }
+  const { secret, token } = await post(link ? 'enroll' : 'setup/enroll', setup)
+  await post(link ? 'register' : 'setup', {
+    ...setup,
+    ...(token ? { token } : {}),
+    password: pwd,
+    code: code(secret, -1),
+  })
   await page.goto(origin)
   await page.getByText('自动验证', { exact: true }).click()
   await page.getByText('再试一次', { exact: true }).waitFor()

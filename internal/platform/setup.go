@@ -233,7 +233,10 @@ func (i *installation) commit(t *sql.Tx, name string) error {
 		if exists {
 			return invalid("请使用新的管理员账号")
 		}
-		if _, err := t.Exec("UPDATE users SET active=0; DELETE FROM sessions; DELETE FROM invites"); err != nil {
+		if _, err := t.Exec("UPDATE users SET active=0; DELETE FROM sessions; DELETE FROM invites; DELETE FROM approvals; DELETE FROM ceremonies; DELETE FROM recovery_codes; DELETE FROM passkeys; DELETE FROM meta WHERE name='security'"); err != nil {
+			return err
+		}
+		if _, err := t.Exec(securitySchema); err != nil {
 			return err
 		}
 		return audit(t, "local", "", "owner.recovery", object{"name": name})

@@ -110,7 +110,7 @@ func prepareCandidate(db *database, current string) error {
 		defer db.write.Exec("DETACH DATABASE live")
 	}
 	return db.timedTx(ctx, 2*time.Hour, func(t *sql.Tx) error {
-		if _, e := t.Exec(`DELETE FROM sessions; DELETE FROM invites;
+		if _, e := t.Exec(`DELETE FROM sessions; DELETE FROM invites; DELETE FROM ceremonies; DELETE FROM approvals; DELETE FROM passkeys; DELETE FROM recovery_codes; DELETE FROM login_log;
     UPDATE flows SET ticket=NULL, deadline=0, expires=0 WHERE verified IS NULL;`); e != nil {
 			return e
 		}
@@ -124,10 +124,14 @@ func prepareCandidate(db *database, current string) error {
 		}
 		_, e := t.Exec(`DELETE FROM main.incidents;
     INSERT INTO main.incidents SELECT * FROM live.incidents;
-    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment');
-    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment');
+    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment','security');
+    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment','security');
     DELETE FROM main.users;
     INSERT INTO main.users SELECT * FROM live.users;
+    INSERT INTO main.passkeys SELECT * FROM live.passkeys;
+    INSERT INTO main.recovery_codes SELECT * FROM live.recovery_codes;
+    INSERT INTO main.login_log SELECT * FROM live.login_log;
+    INSERT INTO main.approvals SELECT * FROM live.approvals WHERE state IN ('used','rejected');
     DELETE FROM main.buckets;
     INSERT INTO main.buckets SELECT * FROM live.buckets;
     DELETE FROM main.bans;

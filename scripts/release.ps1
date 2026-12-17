@@ -7,7 +7,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
     node .\scripts\licenses.mjs
     if ($LASTEXITCODE -ne 0) { throw "Notice generation failed" }
-    $out = Join-Path $root 'release/ProofGate-v1.5'
+    $out = Join-Path $root 'release/ProofGate-v1.6'
     $bin = Join-Path $out 'bin'
     New-Item -ItemType Directory -Path $out, $bin -Force | Out-Null
     $env:CGO_ENABLED = '0'

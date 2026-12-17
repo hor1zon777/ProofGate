@@ -30,7 +30,7 @@ func TestExportImport(t *testing.T) {
 	if exported.Code != 200 || !bytes.Equal(expected, exported.Body.Bytes()) {
 		t.Fatal("download mismatch", exported.Code)
 	}
-	parse[object](t, request(a, "POST", path+"delete", object{"code": otp(1)}, "", cookie))
+	parse[object](t, request(a, "POST", path+"delete", object{"code": otp(1), "confirm": backup.ID}, "", cookie))
 	if _, e = os.Stat(a.backupPath(backup.ID)); !os.IsNotExist(e) {
 		t.Fatal("archive not removed")
 	}
