@@ -104,7 +104,7 @@ func (a *App) keyFinish(w http.ResponseWriter, r *http.Request, p principal) (an
 		if n, _ := res.RowsAffected(); n != 1 {
 			return invalid("验证器已存在、会话失效或已达到 12 个上限")
 		}
-		return audit(t, p.Name, "", "passkey.add", id)
+		return a.audit(t, p.Name, "", "passkey.add", id)
 	})
 	return object{"success": true}, e
 }
@@ -154,7 +154,7 @@ func (a *App) passkeyFinish(w http.ResponseWriter, r *http.Request) (any, error)
 	key, e := auth.FinishDiscoverableLogin(lookup, session, r)
 	if e != nil || key.Authenticator.CloneWarning {
 		if u.ID != "" {
-			report(a.db.tx(r.Context(), func(t *sql.Tx) error { return recordLogin(t, r, u.ID, "failed") }))
+			report(a.db.tx(r.Context(), func(t *sql.Tx) error { return a.recordLogin(t, r, u.ID, "failed") }))
 		}
 		return nil, badLogin
 	}
@@ -170,10 +170,10 @@ func (a *App) passkeyFinish(w http.ResponseWriter, r *http.Request) (any, error)
 		if _, err = t.Exec("UPDATE users SET last_login=? WHERE id=?", stamp(), u.ID); err != nil {
 			return err
 		}
-		if token, err = createSession(t, u.ID, r, "passkey"); err != nil {
+		if token, err = a.createSession(t, u.ID, r, "passkey"); err != nil {
 			return err
 		}
-		return audit(t, u.Name, "", "login.passkey", id)
+		return a.audit(t, u.Name, "", "login.passkey", id)
 	})
 	if e != nil {
 		return nil, e

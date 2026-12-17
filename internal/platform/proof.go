@@ -14,7 +14,12 @@ import (
 const algorithm = "PBKDF2/SHA-256"
 const iterations = 2500
 
-func (a *App) signingKey() string { return encode(a.key("proof/" + a.epoch)) }
+func (a *App) signingKey(v int, part string) string {
+	if v != 1 {
+		part += "/v" + strconv.Itoa(v)
+	}
+	return encode(a.key(part + "/" + a.epoch))
+}
 func (a *App) challenges(w http.ResponseWriter, r *http.Request) (any, error) {
 	var b issueBody
 	if e := decode(r, &b); e != nil {
@@ -44,6 +49,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 	}
 	expiry := time.Now().Add(time.Duration(policy.TTL) * time.Second)
 	var decision riskDecision
+	var signing int
 	err := a.db.tx(ctx, func(t *sql.Tx) error {
 		if e := s.current(t); e != nil {
 			return e
@@ -59,6 +65,9 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		}
 		if d.Reject != nil {
 			return event(t, s, b.Action, id, "denied", d.Rule, d.Level, 0, "")
+		}
+		if signing, e = nextKey(t, "challenge"); e != nil {
+			return e
 		}
 		res, e := t.Exec(`INSERT INTO flows(id,site,action,origin,operation,version,key_rev,risk,reason,tags,created,expires)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM spent_operations WHERE site=? AND operation=? AND expires>unixepoch()) ON CONFLICT(site,operation) DO NOTHING`, id, s.ID, b.Action, b.Origin, b.Operation, s.Version, s.KeyRev, d.Level, d.Rule, asJSON(d.Tags), stamp(), expiry.Unix(), s.ID, b.Operation)
@@ -81,6 +90,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		return nil, err
 	}
 	data := a.challengeData(s, b.binding, id)
+	data["signing"] = strconv.Itoa(signing)
 	policy.budgetData(data)
 	data["measurement"] = a.measurement(id, profile.name)
 	if decision.Level == "elevated" {
@@ -91,7 +101,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 	ch, err := altcha.CreateChallenge(altcha.CreateChallengeOptions{
 		Algorithm: profile.name, Cost: profile.cost, MemoryCost: profile.memory, Parallelism: profile.parallel, Counter: &counter, KeyLength: 32, KeyPrefixLength: 12,
 		DeriveKey: profile.derive, Data: data, ExpiresAt: &expiry,
-		HMACSignatureSecret: a.signingKey(), HMACKeySignatureSecret: encode(a.key("proof-answer/" + a.epoch)),
+		HMACSignatureSecret: a.signingKey(signing, "proof"), HMACKeySignatureSecret: a.signingKey(signing, "proof-answer"),
 	})
 	if err != nil {
 		return nil, err
@@ -125,10 +135,19 @@ func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 	if b.Device != "mobile" && b.Device != "desktop" {
 		b.Device = "unknown"
 	}
+	signing := 1
+	if raw, ok := p.Data["signing"]; ok {
+		value, ok := raw.(string)
+		v, err := strconv.Atoi(value)
+		if !ok || err != nil || v < 1 {
+			return nil, wrongProof
+		}
+		signing = v
+	}
 	// Verify only issued, signed parameters. Work is kept outside the write transaction.
 	check, err := altcha.VerifySolution(altcha.VerifySolutionOptions{
-		Challenge: b.Challenge, Solution: b.Solution, HMACSignatureSecret: a.signingKey(),
-		HMACKeySignatureSecret: encode(a.key("proof-answer/" + a.epoch)),
+		Challenge: b.Challenge, Solution: b.Solution, HMACSignatureSecret: a.signingKey(signing, "proof"),
+		HMACKeySignatureSecret: a.signingKey(signing, "proof-answer"),
 	})
 	if err != nil || !check.Verified {
 		return nil, wrongProof
@@ -158,11 +177,18 @@ func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 		if e := s.current(t); e != nil {
 			return e
 		}
+		if err := useKey(t, "challenge", signing); err != nil {
+			return wrongProof
+		}
+		v, err := nextKey(t, "verify")
+		if err != nil {
+			return err
+		}
 		var risk, rule string
 		e := t.QueryRow(`UPDATE flows SET solved=?,solve_ms=?,device=?,ticket=?,deadline=?
     WHERE id=? AND site=? AND action=? AND operation=? AND origin=? AND version=? AND key_rev=? AND expires>? AND solved IS NULL
     AND NOT EXISTS(SELECT 1 FROM bans WHERE site=flows.site AND subject IN (SELECT value FROM json_each(flows.tags)) AND until_at>?)
-    RETURNING risk,reason`, stamp(), ms, b.Device, digest(token), deadline, id, s.ID, action, dataString(p.Data, "operation"), dataString(p.Data, "origin"), s.Version, s.KeyRev, stamp(), stamp()).Scan(&risk, &rule)
+    RETURNING risk,reason`, stamp(), ms, b.Device, a.ticketDigest(v, token), deadline, id, s.ID, action, dataString(p.Data, "operation"), dataString(p.Data, "origin"), s.Version, s.KeyRev, stamp(), stamp()).Scan(&risk, &rule)
 		if errors.Is(e, sql.ErrNoRows) {
 			rejected = true
 			return event(t, s, action, id, "denied", "spent_proof", "blocked", 0, "")
@@ -212,10 +238,14 @@ func (a *App) verify(ctx context.Context, s site, b verifyBody, demo bool) (any,
 			return e
 		}
 		now := stamp()
+		hash, err := a.checkTicket(t, b)
+		if err != nil {
+			return err
+		}
 		e := t.QueryRow(`UPDATE flows SET verified=?,ticket=NULL,verify_ms=?,completed=CASE WHEN ? THEN ? ELSE NULL END
     WHERE ticket=? AND site=? AND action=? AND operation=? AND origin=? AND version=? AND key_rev=?
     AND verified IS NULL AND deadline>? AND NOT EXISTS(SELECT 1 FROM bans WHERE site=flows.site AND subject IN (SELECT value FROM json_each(flows.tags)) AND until_at>?)
-    RETURNING id,risk,reason`, now, time.Since(start).Milliseconds(), demo, now, digest(b.Token), s.ID, b.Action, b.Operation, b.Origin, s.Version, s.KeyRev, now, now).Scan(&id, &risk, &rule)
+    RETURNING id,risk,reason`, now, time.Since(start).Milliseconds(), demo, now, hash, s.ID, b.Action, b.Operation, b.Origin, s.Version, s.KeyRev, now, now).Scan(&id, &risk, &rule)
 		if errors.Is(e, sql.ErrNoRows) {
 			rejected = true
 			return event(t, s, b.Action, "", "denied", "invalid_ticket", "blocked", time.Since(start).Milliseconds(), "")

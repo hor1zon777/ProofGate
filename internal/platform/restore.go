@@ -18,7 +18,7 @@ func (a *App) preview(id string) (object, error) {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "trial.sqlite")
-	info, e := unpack(a.backupPath(id), path, a.key("archive"))
+	info, e := unpack(a.backupPath(id), path, a.archiveKey)
 	if e != nil {
 		return nil, e
 	}
@@ -119,13 +119,15 @@ func prepareCandidate(db *database, current string) error {
 		}
 		if current == "" {
 			_, e := t.Exec(`UPDATE users SET active=0;
+    UPDATE key_versions SET fingerprint='',revoked=unixepoch() WHERE site!='';
+    DELETE FROM audit_files; DELETE FROM meta WHERE name IN ('audit-prune','integrity');
     UPDATE sites SET active=0,secret_hash='',key_rev=key_rev+1;`)
 			return e
 		}
 		_, e := t.Exec(`DELETE FROM main.incidents;
     INSERT INTO main.incidents SELECT * FROM live.incidents;
-    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment','security');
-    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment','security');
+    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune');
+    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune');
     DELETE FROM main.users;
     INSERT INTO main.users SELECT * FROM live.users;
     INSERT INTO main.passkeys SELECT * FROM live.passkeys;
@@ -138,6 +140,12 @@ func prepareCandidate(db *database, current string) error {
     INSERT INTO main.bans SELECT * FROM live.bans WHERE site IN (SELECT id FROM main.sites);
     DELETE FROM main.audit;
     INSERT INTO main.audit SELECT * FROM live.audit;
+    DELETE FROM main.audit_tags;
+    INSERT INTO main.audit_tags SELECT * FROM live.audit_tags;
+    DELETE FROM main.audit_files;
+    INSERT INTO main.audit_files SELECT * FROM live.audit_files;
+    DELETE FROM main.key_versions;
+    INSERT INTO main.key_versions SELECT * FROM live.key_versions WHERE site='' OR site IN (SELECT id FROM main.sites);
     UPDATE main.meta SET value=(SELECT value FROM live.meta WHERE name='schedule') WHERE name='schedule';
     UPDATE main.sites AS s SET
       active=CASE WHEN s.active AND EXISTS (SELECT 1 FROM live.sites l WHERE l.id=s.id AND l.active=1 AND l.origins=s.origins AND l.actions=s.actions AND l.policy=s.policy) THEN 1 ELSE 0 END,
@@ -179,7 +187,7 @@ func (a *App) restore(id string) error {
 	}()
 	dest := a.dbPath(gen)
 	a.progress("重新校验目标快照")
-	info, e := unpack(a.backupPath(id), dest, a.key("archive"))
+	info, e := unpack(a.backupPath(id), dest, a.archiveKey)
 	if e != nil {
 		return e
 	}
@@ -340,7 +348,7 @@ func OfflineRestore(dir, archive, keyPath string) error {
 	if e = os.MkdirAll(filepath.Dir(a.dbPath(gen)), 0700); e != nil {
 		return e
 	}
-	if _, e = unpack(archive, a.dbPath(gen), a.key("archive")); e != nil {
+	if _, e = unpack(archive, a.dbPath(gen), a.archiveKey); e != nil {
 		return e
 	}
 	candidate, e := openDB(a.dbPath(gen), false)
@@ -349,6 +357,40 @@ func OfflineRestore(dir, archive, keyPath string) error {
 	}
 	if e = prepareCandidate(candidate, ""); e == nil {
 		e = verifyCandidate(candidate, a)
+	}
+	if e == nil {
+		a.db = candidate
+		e = a.loadState()
+	}
+	if e == nil {
+		e = candidate.timedTx(context.Background(), 30*time.Minute, func(t *sql.Tx) error {
+			// An offline snapshot has no live revocation state or external audit
+			// files. Rebuild copies from the surviving signed prefix and start a
+			// fresh generation for all writes, including previously scheduled keys.
+			s, err := a.auditState(t)
+			if err != nil {
+				return err
+			}
+			s.Copied, s.Pruned = s.Floor, s.Floor
+			if err = a.saveState(t, s); err != nil {
+				return err
+			}
+			now := stamp()
+			if _, err = t.Exec("UPDATE key_versions SET revoked=? WHERE site='' AND revoked=0", now); err != nil {
+				return err
+			}
+			if _, err = t.Exec(`INSERT INTO key_versions(site,purpose,version,permissions,starts)
+     SELECT '',purpose,max(?,max(version)+1),max(permissions),? FROM key_versions WHERE site='' GROUP BY purpose`, now, now); err != nil {
+				return err
+			}
+			if err = a.migrateFields(t); err != nil {
+				return err
+			}
+			return a.audit(t, "system", "", "recovery.offline", nil)
+		})
+		if e == nil {
+			e = a.verifyAudit(context.Background())
+		}
 	}
 	if err := candidate.close(); e == nil {
 		e = err

@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"modernc.org/sqlite"
@@ -126,13 +127,24 @@ func inspect(path string) (string, error) {
 
 // The encrypted header holds an independent, random data key for this file.
 // Each chunk authenticates its index and the header, including total size.
-func writeArchive(out io.Writer, key []byte, info archiveInfo, in io.Reader) error {
+func (a *App) archiveKey(version int) []byte {
+	if version == 1 {
+		return a.key("archive")
+	}
+	return a.key("archive/" + strconv.Itoa(version))
+}
+
+func writeArchive(out io.Writer, key func(int) []byte, info archiveInfo, in io.Reader) error {
 	header := envelope{Info: info, DataKey: bytesN(32)}
-	box, e := seal(key, []byte(asJSON(header)), []byte(magic))
+	prefix := []byte(magic)
+	if info.KeyVersion > 1 {
+		prefix = binary.BigEndian.AppendUint32([]byte("PCBK0002"), uint32(info.KeyVersion))
+	}
+	box, e := seal(key(info.KeyVersion), []byte(asJSON(header)), prefix)
 	if e != nil {
 		return e
 	}
-	if _, e = io.WriteString(out, magic); e != nil {
+	if _, e = out.Write(prefix); e != nil {
 		return e
 	}
 	if e = binary.Write(out, binary.BigEndian, uint32(len(box))); e != nil {
@@ -143,13 +155,29 @@ func writeArchive(out io.Writer, key []byte, info archiveInfo, in io.Reader) err
 	}
 	return transferChunks(out, in, header, box, true)
 }
-func readHeader(in io.Reader, key []byte) (envelope, []byte, error) {
+func readHeader(in io.Reader, key func(int) []byte) (envelope, []byte, error) {
 	var head envelope
-	var prefix [12]byte
-	if _, e := io.ReadFull(in, prefix[:]); e != nil || string(prefix[:8]) != magic {
+	prefix := make([]byte, 8)
+	if _, e := io.ReadFull(in, prefix); e != nil {
 		return head, nil, badArchive
 	}
-	length := binary.BigEndian.Uint32(prefix[8:])
+	version := 1
+	switch string(prefix) {
+	case magic:
+	case "PCBK0002":
+		var v uint32
+		if binary.Read(in, binary.BigEndian, &v) != nil || v < 2 {
+			return head, nil, badArchive
+		}
+		version = int(v)
+		prefix = binary.BigEndian.AppendUint32(prefix, v)
+	default:
+		return head, nil, badArchive
+	}
+	var length uint32
+	if binary.Read(in, binary.BigEndian, &length) != nil {
+		return head, nil, badArchive
+	}
 	if length < 28 || length > 16384 {
 		return head, nil, badArchive
 	}
@@ -157,8 +185,8 @@ func readHeader(in io.Reader, key []byte) (envelope, []byte, error) {
 	if _, e := io.ReadFull(in, box); e != nil {
 		return head, nil, badArchive
 	}
-	plain, e := unseal(key, box, []byte(magic))
-	if e != nil || json.Unmarshal(plain, &head) != nil || len(head.DataKey) != 32 || head.Info.Size < 512 || head.Info.Size > maxPlain || head.Info.Schema != schemaVersion || head.Info.KeyVersion != 1 || !generationRE.MatchString(head.Info.ID) {
+	plain, e := unseal(key(version), box, prefix)
+	if e != nil || json.Unmarshal(plain, &head) != nil || len(head.DataKey) != 32 || head.Info.Size < 512 || head.Info.Size > maxPlain || head.Info.Schema != schemaVersion || head.Info.KeyVersion != version || !generationRE.MatchString(head.Info.ID) {
 		return head, nil, badArchive
 	}
 	return head, box, nil
@@ -214,7 +242,7 @@ func streamFile(path string, fn func(*os.File) error) error {
 	}
 	return errors.Join(e, f.Close())
 }
-func unpack(path, dest string, key []byte) (archiveInfo, error) {
+func unpack(path, dest string, key func(int) []byte) (archiveInfo, error) {
 	f, e := os.Open(path)
 	if e != nil {
 		return archiveInfo{}, e
@@ -256,7 +284,7 @@ func (a *App) readEntry(id string) backupEntry {
 		return entry
 	}
 	defer f.Close()
-	head, _, e := readHeader(f, a.key("archive"))
+	head, _, e := readHeader(f, a.archiveKey)
 	if e != nil || head.Info.ID != id || head.Info.Instance != a.instance {
 		return entry
 	}
@@ -270,7 +298,7 @@ func (a *App) probeArchive(file string) (archiveInfo, error) {
 		return archiveInfo{}, e
 	}
 	defer os.RemoveAll(dir)
-	info, e := unpack(file, filepath.Join(dir, "test.sqlite"), a.key("archive"))
+	info, e := unpack(file, filepath.Join(dir, "test.sqlite"), a.archiveKey)
 	if e != nil {
 		return info, e
 	}
@@ -349,14 +377,23 @@ func (a *App) createBackup(kind, note string) (archiveInfo, error) {
 	if stat.Size() > maxPlain {
 		return info, errors.New("snapshot exceeded archive size limit")
 	}
-	info = archiveInfo{ID: random(16), Instance: instance, Created: stamp(), Kind: kind, Note: note, Size: stat.Size(), Schema: schemaVersion, KeyVersion: 1}
+	var version int
+	e = a.db.tx(context.Background(), func(t *sql.Tx) error {
+		var err error
+		version, err = nextKey(t, "archive")
+		return err
+	})
+	if e != nil {
+		return info, e
+	}
+	info = archiveInfo{ID: random(16), Instance: instance, Created: stamp(), Kind: kind, Note: note, Size: stat.Size(), Schema: schemaVersion, KeyVersion: version}
 	a.progress("分块加密快照")
 	tmp := filepath.Join(dir, "package.pcbk")
 	f, e := os.Open(raw)
 	if e != nil {
 		return info, e
 	}
-	e = streamFile(tmp, func(out *os.File) error { return writeArchive(out, a.key("archive"), info, f) })
+	e = streamFile(tmp, func(out *os.File) error { return writeArchive(out, a.archiveKey, info, f) })
 	_ = f.Close()
 	if e != nil {
 		return info, e

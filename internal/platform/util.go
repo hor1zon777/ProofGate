@@ -117,7 +117,7 @@ func jsonResponse(w http.ResponseWriter, status int, v any) {
 func fail(w http.ResponseWriter, err error) {
 	var e *apiError
 	if !errors.As(err, &e) {
-		log.Printf("request failed: %v", err)
+		log.Printf("request failed: %s", redact(err.Error()))
 		e = busy.(*apiError)
 	}
 	jsonResponse(w, e.status, object{"success": false, "code": e.Code, "message": e.Message})

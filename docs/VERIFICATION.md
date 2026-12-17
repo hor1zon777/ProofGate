@@ -41,6 +41,13 @@ go test -race -count=1 ./...
 
 在至少有 12 GiB 可用临时空间时，设置 `POW_LARGE_BACKUP=1` 并执行 `go test -run TestLargeBackup -count=1 -timeout 15m ./internal/platform`。常规测试默认跳过大文件测试。实测跨过原 2 GiB 限制，未测试 64 GiB 满容量。
 
+## v1.8 密钥、数据与审计
+
+- `go test -count=1 ./internal/platform -run 'TestScheduledCredentials|TestPurposeIsolation|TestAuditTampering|TestRedactedExport'` 覆盖预约前、重叠中、到期边界、接口权限、调用计数、紧急撤销、旧签名与旧票据、跨版本解密及离线还原。测试在临时数据库中调整时间边界。
+- 篡改测试修改内容、删除中间和末尾记录、移除签名、截断副本，检查报告编号及阻止错误清理。另检查权限不足、缺少重新认证及导出和审计副本中的敏感样本。
+- 旧程序分别取本地 v1.5、v1.6、v1.7，生成快照后升级，绑定新验证器、撤销站点凭据、轮换备份和字段密钥，再还原旧快照并核对审计与撤销状态。浏览器测试覆盖密钥记录、轮换表单、数据保护页桌面与移动布局及手动检查。
+- 验证主机为 Windows amd64，Linux amd64 仅交叉编译。未在真实 BitLocker、LUKS 卷、生产代理、异地存储或长周期生产负载下演练。
+
 ## v1.7 风控与业务模板
 
 - `go test -count=1 ./...` 覆盖嵌套条件、时间边界、未知信号、模板合法性、动作及全站配额、只读回放和两种回滚触发。回滚测试分别检查样本不足、未到期、灰度组外、恢复原策略和单次审计。

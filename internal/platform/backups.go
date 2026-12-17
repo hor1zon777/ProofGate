@@ -97,6 +97,8 @@ func (a *App) journal(j job) error {
 		return e
 	}
 	defer f.Close()
+	j.Actor = redact(j.Actor)
+	j.Detail = redact(j.Detail)
 	if e = json.NewEncoder(f).Encode(j); e != nil {
 		return e
 	}
@@ -165,7 +167,7 @@ func (a *App) endJob(j job, e error) {
 	defer a.mu.RUnlock()
 	if !a.maintaining.Load() {
 		report(a.db.tx(context.Background(), func(t *sql.Tx) error {
-			return audit(t, j.Actor, "", "backup."+j.Action, object{"id": j.Target, "status": j.Status, "job": j.ID})
+			return a.audit(t, j.Actor, "", "backup."+j.Action, object{"id": j.Target, "status": j.Status, "job": j.ID})
 		}))
 	}
 }
@@ -343,7 +345,7 @@ func (a *App) setPlan(w http.ResponseWriter, r *http.Request, p principal) (any,
 		if _, err := t.Exec("UPDATE meta SET value=? WHERE name='schedule'", asJSON(b)); err != nil {
 			return err
 		}
-		return audit(t, p.Name, "", "backup.schedule", b)
+		return a.audit(t, p.Name, "", "backup.schedule", b)
 	})
 	return b, e
 }
@@ -400,7 +402,7 @@ func (a *App) endInline(j job, e error) {
 	a.jobs.mu.Unlock()
 	report(a.journal(j))
 	report(a.db.tx(context.Background(), func(t *sql.Tx) error {
-		return audit(t, j.Actor, "", "backup."+j.Action, object{"id": j.Target, "status": j.Status, "job": j.ID})
+		return a.audit(t, j.Actor, "", "backup."+j.Action, object{"id": j.Target, "status": j.Status, "job": j.ID})
 	}))
 }
 func (a *App) previewToken(p principal, id string, expires int64) string {

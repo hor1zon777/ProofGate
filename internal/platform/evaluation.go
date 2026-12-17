@@ -260,6 +260,6 @@ func (a *App) rollback(ctx context.Context, s site, previous policy, c compariso
 		if _, e = t.Exec("INSERT INTO policies VALUES(?,?,?,?,?)", s.ID, s.Version+1, asJSON(previous), "system", stamp()); e != nil {
 			return e
 		}
-		return audit(t, "system", s.ID, "policy.auto_rollback", object{"failedVersion": s.Version, "restoredFrom": s.Version - 1, "version": s.Version + 1, "metrics": c})
+		return a.audit(t, "system", s.ID, "policy.auto_rollback", object{"failedVersion": s.Version, "restoredFrom": s.Version - 1, "version": s.Version + 1, "metrics": c})
 	})
 }

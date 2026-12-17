@@ -22,6 +22,13 @@ import Modal from './Modal.vue'
 import Appearance from './Appearance.vue'
 const branded = ref<Site>()
 import OTP from './OTP.vue'
+import KeyList from './KeyList.vue'
+const inspect = ref<Site>()
+const starts = ref(''),
+  overlap = ref(15),
+  days = ref(90),
+  permissions = ref<string[]>([])
+const scopes = { challenges: '签发', siteverify: '核销', feedback: '业务反馈' }
 const query = ref('')
 const sites = computed(() =>
   app.sites.filter((s) =>
@@ -46,6 +53,10 @@ const labels = {
 }
 function open(next: typeof mode.value, s?: Site) {
   current.value = s
+  starts.value = ''
+  overlap.value = 15
+  days.value = 90
+  permissions.value = Object.keys(scopes)
   error.value = ''
   code.value = ''
   show.value = false
@@ -105,6 +116,14 @@ async function submit() {
       const result = await api<{ secret: string }>('sites/' + s.id + '/key', {
         code: code.value,
         revoke: mode.value === 'revoke',
+        ...(mode.value === 'key'
+          ? {
+              starts: starts.value ? Date.parse(starts.value) / 1000 : 0,
+              overlap: overlap.value * 60,
+              days: days.value,
+              permissions: permissions.value,
+            }
+          : {}),
       })
       if (result.secret) {
         secret.value = result.secret
@@ -221,8 +240,9 @@ async function saveKey() {
         内置体验站仅用于本地演示。接入自己的业务请新建站点。
       </div>
       <div v-else class="spread wrap">
-        <span class="muted small">密钥版本 v{{ s.keyRev }} · 策略版本 v{{ s.version }}</span>
+        <span class="muted small">策略版本 v{{ s.version }}</span>
         <div v-if="canKey" class="tools">
+          <button class="link" @click="inspect = s">密钥记录</button>
           <button class="link" @click="open('key', s)">
             <RotateCcw />
             轮换密钥
@@ -235,6 +255,9 @@ async function saveKey() {
       </div>
     </article>
   </section>
+  <Modal v-if="inspect" :title="inspect.name + ' · 密钥记录'" large @close="inspect = undefined">
+    <KeyList :site="inspect.id" />
+  </Modal>
   <Appearance v-if="branded" :site="branded" @close="branded = undefined" />
   <Modal v-if="mode" :title="labels[mode]" :busy="busy" @close="open('')">
     <form @submit.prevent="submit" v-if="mode !== 'secret'" class="stack">
@@ -285,16 +308,43 @@ async function saveKey() {
           {{
             mode === 'revoke'
               ? '撤销后该站点将停用，已有密钥将立即失效。恢复访问需要轮换密钥并重新启用站点。'
-              : '当前密钥和未完成的验证将立即失效。请同步更新接入端配置。'
+              : '新密钥仅显示一次。请在重叠期结束前切换业务服务，旧凭据不会延长原有效期。'
           }}
         </div>
         <div class="info-block">{{ current?.name }} · {{ current?.id }}</div>
+        <template v-if="mode === 'key'">
+          <label class="field">
+            新密钥生效时间（本地时间，留空立即生效）
+            <input type="datetime-local" v-model="starts" />
+          </label>
+          <div class="form-grid">
+            <label class="field">
+              重叠期（分钟）
+              <input type="number" min="0" max="1440" required v-model.number="overlap" />
+            </label>
+            <label class="field">
+              有效天数（0 不限）
+              <input type="number" min="0" max="3650" required v-model.number="days" />
+            </label>
+          </div>
+          <div class="tools">
+            <b>接口权限</b>
+            <label class="check-line" v-for="(title, k) in scopes" :key="k">
+              <input type="checkbox" v-model="permissions" :value="k" />
+              {{ title }}
+            </label>
+          </div>
+          <p class="small">至少选择一项。立即生效且重叠期为 0 时，未完成的验证也会失效。</p>
+        </template>
         <OTP v-model="code" />
       </template>
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
         <button class="btn" type="button" @click="open('')">取消</button>
-        <button :class="['btn', mode === 'revoke' ? 'destructive' : 'primary']" :disabled="busy">
+        <button
+          :class="['btn', mode === 'revoke' ? 'destructive' : 'primary']"
+          :disabled="busy || (mode === 'key' && !permissions.length)"
+        >
           {{ mode === 'edit' ? '保存修改' : labels[mode] }}
         </button>
       </div>

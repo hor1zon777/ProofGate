@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -40,7 +39,11 @@ func (a *App) caller(r *http.Request, id string) (site, error) {
 	if e != nil && !errors.Is(e, notFound) {
 		return s, e
 	}
-	if e != nil || !s.Active || !hmac.Equal([]byte(digest(auth)), []byte(s.Secret)) {
+	if e != nil || !s.Active || s.Secret == "" {
+		return s, denied
+	}
+	var perms string
+	if e = a.db.read.QueryRowContext(r.Context(), "SELECT version,permissions FROM key_versions WHERE site=? AND purpose='service' AND fingerprint=? AND "+validKey, id, digest(auth)).Scan(&s.credential, &perms); e != nil || !grant(perms, strings.TrimPrefix(r.URL.Path, "/v1/")) {
 		return s, denied
 	}
 	return s, nil
@@ -56,6 +59,15 @@ func (s site) current(t *sql.Tx) error {
 	}
 	if ok == 0 {
 		return denied
+	}
+	if s.credential != 0 {
+		res, e := t.Exec("UPDATE key_versions SET uses=uses+1,last_used=unixepoch() WHERE site=? AND purpose='service' AND version=? AND "+validKey, s.ID, s.credential)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return denied
+		}
 	}
 	return nil
 }

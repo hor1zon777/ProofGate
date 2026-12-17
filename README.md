@@ -184,6 +184,12 @@ curl -fsS http://127.0.0.1:8787/healthz
 **首次部署后请单独保管 `master.key`。** 它保护签名、动态口令和备份。备份包不含主密钥，丢失后无法从包中恢复。在线 SQLite 文件本身未做全库加密，需要时使用系统磁盘加密。
 
 <a id="https"></a>
+## v1.8 密钥与数据保护
+
+在「站点管理 → 密钥记录」查看每个凭据的版本、接口权限、有效期和使用次数。「轮换密钥」可预约生效并保留最多 24 小时的重叠期。新密钥仅显示一次。若怀疑泄露，使用「撤销密钥」立即关闭站点并取消全部旧凭据和预约。详见[接入方切换步骤](docs/INTEGRATION.md#站点凭据轮换)。
+
+平台管理员可在「密钥与数据保护」分别轮换挑战签名、票据核销、备份加密、审计签名和字段加密密钥。此页还可检查文件权限、手动校验数据库和审计链、调整保留期限和导出脱敏摘要。数据目录应使用专用服务账户及加密卷。升级前先保存完整旧目录与独立主密钥，参见[升级、磁盘保护与回退](docs/RECOVERY.md)。
+
 ## v1.7 风控策略
 
 在「风控策略」中选择站点和动作，应用登录、注册、短信、邮件、下载、评论或 API 模板，再按业务调整。模板只覆盖选定动作，整站每分钟和每日限额继续生效。自定义规则支持三层 AND / OR、未知信号、每日 UTC 时段和临时有效期。
@@ -292,6 +298,6 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-修改 Rust 计算模块时，执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`，再重新打包。Windows 开发机运行 `.\scripts\release.ps1` 可生成 Windows、Linux amd64、源码包及 SHA-256 清单，输出目录为 `release/ProofGate-v1.7/`。
+修改 Rust 计算模块时，执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`，再重新打包。Windows 开发机运行 `.\scripts\release.ps1` 可生成 Windows、Linux amd64、源码包及 SHA-256 清单，输出目录为 `release/ProofGate-v1.8/`。
 
 [版本记录](CHANGELOG.md) · [后续规划](ROADMAP.md) · [设计说明](DESIGN.md) · [验证与运行边界](docs/VERIFICATION.md)

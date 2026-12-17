@@ -129,7 +129,7 @@ func TestMemberBoundaries(t *testing.T) {
 	}
 	register := func(token string) *http.Cookie {
 		t.Helper()
-		req := request(a, "POST", "/api/register", object{"token": token, "password": random(20), "code": auth(a.inviteOTP(token), -1)}, "", nil)
+		req := request(a, "POST", "/api/register", object{"token": token, "password": random(20), "code": auth(a.inviteOTP(token), 0)}, "", nil)
 		parse[object](t, req)
 		return req.Result().Cookies()[0]
 	}
@@ -204,10 +204,10 @@ func TestArchiveFormats(t *testing.T) {
 	info := archiveInfo{random(16), random(12), stamp(), "manual", "", int64(len(original)), schemaVersion, 1}
 	var out bytes.Buffer
 	key := bytesN(32)
-	must(t, writeArchive(&out, key, info, bytes.NewReader(original)))
+	must(t, writeArchive(&out, func(int) []byte { return key }, info, bytes.NewReader(original)))
 	check := func(raw, key []byte) error {
 		stream := bytes.NewReader(raw)
-		env, box, e := readHeader(stream, key)
+		env, box, e := readHeader(stream, func(int) []byte { return key })
 		if e != nil {
 			return e
 		}
@@ -330,7 +330,7 @@ func TestBackupWhileWriting(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		for i := 0; i < 60; i++ {
-			e := a.db.tx(ctx, func(tx *sql.Tx) error { return audit(tx, "test", "", "snapshot", i) })
+			e := a.db.tx(ctx, func(tx *sql.Tx) error { return a.audit(tx, "test", "", "snapshot", i) })
 			if e != nil {
 				done <- e
 				return

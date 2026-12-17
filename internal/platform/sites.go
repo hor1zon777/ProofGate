@@ -62,17 +62,18 @@ func (p policy) validate() error {
 }
 
 type site struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Origins []string `json:"origins"`
-	Actions []string `json:"actions"`
-	Active  bool     `json:"active"`
-	Secret  string   `json:"-"`
-	KeyRev  int      `json:"keyRev"`
-	Version int      `json:"version"`
-	Policy  policy   `json:"policy"`
-	Created int64    `json:"created"`
-	Updated int64    `json:"updated"`
+	credential int
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Origins    []string `json:"origins"`
+	Actions    []string `json:"actions"`
+	Active     bool     `json:"active"`
+	Secret     string   `json:"-"`
+	KeyRev     int      `json:"keyRev"`
+	Version    int      `json:"version"`
+	Policy     policy   `json:"policy"`
+	Created    int64    `json:"created"`
+	Updated    int64    `json:"updated"`
 }
 
 func (s site) validate() error {
@@ -132,7 +133,7 @@ type queryer interface{ QueryRow(string, ...any) *sql.Row }
 func loadSite(db queryer, id string) (site, error) {
 	return scanSite(db.QueryRow("SELECT "+siteColumns+" FROM sites WHERE id=?", id))
 }
-func addSite(t *sql.Tx, s site, actor string) error {
+func (a *App) addSite(t *sql.Tx, s site, actor string) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
@@ -143,12 +144,17 @@ func addSite(t *sql.Tx, s site, actor string) error {
 	if _, e = t.Exec("INSERT INTO policies VALUES(?,1,?,?,?)", s.ID, asJSON(s.Policy), actor, stamp()); e != nil {
 		return e
 	}
-	return audit(t, actor, s.ID, "site.created", s)
+	if s.Secret != "" {
+		if _, e = t.Exec("INSERT INTO key_versions(site,purpose,version,permissions,starts,fingerprint) VALUES(?,'service',1,?,?,?)", s.ID, allSitePermissions, stamp(), s.Secret); e != nil {
+			return e
+		}
+	}
+	return a.audit(t, actor, s.ID, "site.created", s)
 }
 func (a *App) ensureDemo() error {
-	return a.db.tx(context.Background(), func(t *sql.Tx) error { return ensureDemoTx(t, a.Origin) })
+	return a.db.tx(context.Background(), func(t *sql.Tx) error { return a.ensureDemoTx(t, a.Origin) })
 }
-func ensureDemoTx(t *sql.Tx, origin string) error {
+func (a *App) ensureDemoTx(t *sql.Tx, origin string) error {
 	s, e := loadSite(t, demoID)
 	if e == nil {
 		if !slices.Equal(s.Origins, []string{origin}) {
@@ -160,7 +166,7 @@ func ensureDemoTx(t *sql.Tx, origin string) error {
 		return e
 	}
 
-	return addSite(t, site{ID: demoID, Name: "本地体验站", Origins: []string{origin}, Actions: []string{"demo"}, Active: true, Policy: standard()}, "system")
+	return a.addSite(t, site{ID: demoID, Name: "本地体验站", Origins: []string{origin}, Actions: []string{"demo"}, Active: true, Policy: standard()}, "system")
 }
 
 func (a *App) sites(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
@@ -195,7 +201,7 @@ func (a *App) createSite(w http.ResponseWriter, r *http.Request, p principal) (a
 	}
 	secret := "sk_" + random(32)
 	s := site{ID: "pc_" + random(16), Name: strings.TrimSpace(b.Name), Origins: b.Origins, Actions: b.Actions, Active: true, Secret: digest(secret), Policy: standard(), KeyRev: 1, Version: 1}
-	e := a.db.tx(r.Context(), func(t *sql.Tx) error { return addSite(t, s, p.Name) })
+	e := a.db.tx(r.Context(), func(t *sql.Tx) error { return a.addSite(t, s, p.Name) })
 	return object{"site": s, "secret": secret}, e
 }
 func (a *App) editSite(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
@@ -255,7 +261,7 @@ func (a *App) editSite(w http.ResponseWriter, r *http.Request, p principal) (any
 		if e = recordLaunch(t, old, s, estimate); e != nil {
 			return e
 		}
-		return audit(t, p.Name, id, "site.updated", object{"before": old, "after": s})
+		return a.audit(t, p.Name, id, "site.updated", object{"before": old, "after": s})
 	})
 	return s, e
 }
@@ -264,32 +270,7 @@ func (a *App) rotate(w http.ResponseWriter, r *http.Request, p principal) (any, 
 	if !p.keys(id) || id == demoID {
 		return nil, denied
 	}
-	var b struct {
-		Code   string
-		Revoke bool
-	}
-	if e := decode(r, &b); e != nil {
-		return nil, e
-	}
-	if e := a.reauth(r.Context(), p, b.Code); e != nil {
-		return nil, e
-	}
-	secret := "sk_" + random(32)
-	hash := digest(secret)
-	action := "key.rotated"
-	if b.Revoke {
-		secret = ""
-		hash = ""
-		action = "key.revoked"
-	}
-	e := a.db.tx(r.Context(), func(t *sql.Tx) error {
-		var rev int
-		if e := t.QueryRow("UPDATE sites SET secret_hash=?,active=CASE WHEN ? THEN 0 ELSE active END,key_rev=key_rev+1,updated=? WHERE id=? RETURNING key_rev", hash, b.Revoke, stamp(), id).Scan(&rev); e != nil {
-			return notFound
-		}
-		return audit(t, p.Name, id, action, rev)
-	})
-	return object{"secret": secret}, e
+	return a.rotateKey(r, p, id)
 }
 func (a *App) history(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
 	id := r.PathValue("id")
@@ -353,7 +334,7 @@ func (a *App) ban(w http.ResponseWriter, r *http.Request, p principal) (any, err
 		if e != nil {
 			return e
 		}
-		return audit(t, p.Name, b.Site, "ban.add", object{"type": b.Kind, "minutes": b.Minutes, "tag": sub[:10]})
+		return a.audit(t, p.Name, b.Site, "ban.add", object{"type": b.Kind, "minutes": b.Minutes, "tag": sub[:10]})
 	})
 	return object{"success": true}, e
 }
@@ -369,7 +350,7 @@ func (a *App) unban(w http.ResponseWriter, r *http.Request, p principal) (any, e
 		if _, err := t.Exec("DELETE FROM bans WHERE id=?", r.PathValue("id")); err != nil {
 			return err
 		}
-		return audit(t, p.Name, site, "ban.removed", tag[:10])
+		return a.audit(t, p.Name, site, "ban.removed", tag[:10])
 	})
 	return object{"success": true}, e
 }

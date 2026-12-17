@@ -93,12 +93,12 @@ func (a *App) sessionCookie(w http.ResponseWriter, token string) {
 	}
 	a.setCookie(w, token, int(s.Hours)*3600)
 }
-func createSession(t *sql.Tx, uid string, r *http.Request, method string) (string, error) {
+func (a *App) createSession(t *sql.Tx, uid string, r *http.Request, method string) (string, error) {
 	s, e := securityConfig(t)
 	if e != nil {
 		return "", e
 	}
-	if e = recordLogin(t, r, uid, method); e != nil {
+	if e = a.recordLogin(t, r, uid, method); e != nil {
 		return "", e
 	}
 	token := random(32)
@@ -239,10 +239,7 @@ func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, in
 		return nil, badOTP
 	}
 	uid := random(16)
-	box, e := seal(a.key("otp"), []byte(secret), []byte(uid))
-	if e != nil {
-		return nil, e
-	}
+	var e error
 	salt := bytesN(16)
 	password := hashPassword(b.Password, salt)
 	var session string
@@ -250,24 +247,28 @@ func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, in
 	e = a.db.tx(r.Context(), func(t *sql.Tx) error {
 		var name, site, grants string
 		if install != nil {
-			if err := install.commit(t, b.Name); err != nil {
+			if err := install.commit(a, t, b.Name); err != nil {
 				return err
 			}
 			name, role = b.Name, "owner"
 		} else if e := t.QueryRow("DELETE FROM invites WHERE digest=? AND expires>? RETURNING name,role,site,grants", digest(b.Token), stamp()).Scan(&name, &role, &site, &grants); e != nil {
 			return invalid("邀请链接已过期或已使用")
 		}
-		_, err := t.Exec("INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?,1,?,?)", uid, name, role, site, grants, salt, password, box, step, stamp(), stamp())
+		box, err := a.encryptField(t, "otp/"+uid, []byte(secret))
+		if err != nil {
+			return err
+		}
+		_, err = t.Exec("INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?,1,?,?)", uid, name, role, site, grants, salt, password, []byte(box), step, stamp(), stamp())
 		if err != nil {
 			return err
 		}
 		if install == nil || install.selected.AdminOrigin == r.Header.Get("Origin") {
-			session, err = createSession(t, uid, r, "activation")
+			session, err = a.createSession(t, uid, r, "activation")
 			if err != nil {
 				return err
 			}
 		}
-		return audit(t, name, site, "account.activated", role)
+		return a.audit(t, name, site, "account.activated", role)
 	})
 	if e != nil {
 		return nil, e
@@ -305,7 +306,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		salt = bytesN(16)
 	}
 	pwd := hashPassword(b.Password, salt)
-	secret, _ := unseal(a.key("otp"), otp, []byte(uid))
+	secret, _ := a.decryptField("otp/"+uid, string(otp))
 	step := validStep(string(secret), b.Code, last)
 	method := "totp"
 	if step == 0 && generationRE.MatchString(b.Code) {
@@ -323,11 +324,11 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e != nil || !hmac.Equal(pwd, hash) || step == 0 && method != "recovery" {
 		report(a.db.tx(r.Context(), func(t *sql.Tx) error {
 			if uid != "" {
-				if err := recordLogin(t, r, uid, "failed"); err != nil {
+				if err := a.recordLogin(t, r, uid, "failed"); err != nil {
 					return err
 				}
 			}
-			return audit(t, "system", "", "login.denied", b.Name)
+			return a.audit(t, "system", "", "login.denied", b.Name)
 		}))
 		return nil, badLogin
 	}
@@ -345,11 +346,11 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return badLogin
 		}
-		session, err = createSession(t, uid, r, method)
+		session, err = a.createSession(t, uid, r, method)
 		if err != nil {
 			return err
 		}
-		return audit(t, b.Name, "", "login.success", nil)
+		return a.audit(t, b.Name, "", "login.success", nil)
 	})
 	if e != nil {
 		return nil, e
@@ -377,7 +378,7 @@ func (a *App) reauth(ctx context.Context, p principal, code string) error {
 			if e := useRecovery(t, p.ID, code); e != nil {
 				return e
 			}
-			return audit(t, p.Name, "", "recovery.used", nil)
+			return a.audit(t, p.Name, "", "recovery.used", nil)
 		})
 	}
 	var otp []byte
@@ -385,7 +386,7 @@ func (a *App) reauth(ctx context.Context, p principal, code string) error {
 	if e := a.db.read.QueryRow("SELECT otp,last_step FROM users WHERE id=? AND active=1", p.ID).Scan(&otp, &last); e != nil {
 		return unauth
 	}
-	secret, e := unseal(a.key("otp"), otp, []byte(p.ID))
+	secret, e := a.decryptField("otp/"+p.ID, string(otp))
 	if e != nil {
 		return e
 	}
@@ -433,7 +434,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, p principal
 		if _, e := t.Exec("DELETE FROM sessions WHERE user_id=?", p.ID); e != nil {
 			return e
 		}
-		return audit(t, p.Name, "", "password.changed", nil)
+		return a.audit(t, p.Name, "", "password.changed", nil)
 	})
 	if err != nil {
 		return nil, err
@@ -506,7 +507,7 @@ func (a *App) invite(w http.ResponseWriter, r *http.Request, p principal) (any, 
 		if _, e := t.Exec("INSERT INTO invites VALUES(?,?,?,?,?,?,?)", digest(token), random(16), b.Name, b.Role, b.Site, strings.Join(b.Grants, ","), expires); e != nil {
 			return e
 		}
-		return audit(t, p.Name, b.Site, "account.invite", object{"name": b.Name, "role": b.Role, "grants": b.Grants})
+		return a.audit(t, p.Name, b.Site, "account.invite", object{"name": b.Name, "role": b.Role, "grants": b.Grants})
 	})
 	return object{"link": a.AdminOrigin + "/admin#invite=" + token, "expires": expires}, e
 }
@@ -546,7 +547,7 @@ func (a *App) toggleUser(w http.ResponseWriter, r *http.Request, p principal) (a
 				return invalid("请保留至少一位独立审批人")
 			}
 		}
-		return audit(t, p.Name, "", "account.status", object{"name": name, "active": b.Active})
+		return a.audit(t, p.Name, "", "account.status", object{"name": name, "active": b.Active})
 	})
 	return object{"success": true}, e
 }
@@ -563,7 +564,7 @@ func (a *App) revokeInvite(w http.ResponseWriter, r *http.Request, p principal) 
 		if e := t.QueryRow("DELETE FROM invites WHERE id=? AND role!='owner' RETURNING name", id).Scan(&name); e != nil {
 			return notFound
 		}
-		return audit(t, p.Name, "", "account.cancel", name)
+		return a.audit(t, p.Name, "", "account.cancel", name)
 	})
 	return object{"success": true}, err
 }

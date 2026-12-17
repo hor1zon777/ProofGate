@@ -34,6 +34,7 @@ interface Plan {
   archiveLogs: boolean
 }
 interface Item {
+  keyVersion: number
   id: string
   instance: string
   created: number
@@ -399,7 +400,10 @@ function doNow(action: string, item: Item) {
                   <small class="note" :title="v.note">{{ v.note || v.id.slice(0, 12) }}</small>
                 </td>
                 <td>{{ v.imported ? '导入' : kinds[v.kind] || '未知' }}</td>
-                <td>{{ size(v.size) }}</td>
+                <td>
+                  {{ size(v.size) }}
+                  <small v-if="v.keyVersion">密钥 v{{ v.keyVersion }}</small>
+                </td>
                 <td>
                   <span class="pill" :class="v.broken || !v.verified ? 'danger' : 'good'">
                     {{ v.broken || !v.verified ? '待检查' : '已校验' }}
@@ -575,7 +579,8 @@ function doNow(action: string, item: Item) {
           清理前按 UTC 月份归档到本机 logs 目录
         </label>
         <p v-if="plan.archiveLogs" class="notice warn">
-          归档为独立 SQLite 文件，需单独设置磁盘保护、备份和清理。不随主库恢复。
+          归档为独立 SQLite
+          文件，需单独保护和备份。平台管理员可在「密钥与数据保护」设置清理期限。月度日志不随主库恢复。
         </p>
         <p class="notice">
           以基准时间为锚点按设定间隔重复。重启会补做一次错过的备份。自动清理仅影响未锁定的本机自动备份。
@@ -610,6 +615,8 @@ function doNow(action: string, item: Item) {
           <dd>{{ time(preview.info.created) }}</dd>
           <dt>结构版本</dt>
           <dd>v{{ preview.info.schema }}</dd>
+          <dt>备份密钥版本</dt>
+          <dd>v{{ preview.info.keyVersion }}</dd>
           <dt>可能丢失的数据</dt>
           <dd>从 {{ time(preview.info.created) }} 至切换时的变更</dd>
         </dl>

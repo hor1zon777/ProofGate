@@ -224,7 +224,7 @@ func requestOrigin(r *http.Request) string {
 	}
 	return "http://" + r.Host
 }
-func (i *installation) commit(t *sql.Tx, name string) error {
+func (i *installation) commit(a *App, t *sql.Tx, name string) error {
 	if i.options.Recovery {
 		var exists bool
 		if err := t.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE name=?)", name).Scan(&exists); err != nil {
@@ -239,7 +239,7 @@ func (i *installation) commit(t *sql.Tx, name string) error {
 		if _, err := t.Exec(securitySchema); err != nil {
 			return err
 		}
-		return audit(t, "local", "", "owner.recovery", object{"name": name})
+		return a.audit(t, "local", "", "owner.recovery", object{"name": name})
 	}
 	var exists bool
 	if err := t.QueryRow("SELECT EXISTS(SELECT 1 FROM users)").Scan(&exists); err != nil {
@@ -252,7 +252,7 @@ func (i *installation) commit(t *sql.Tx, name string) error {
 		return err
 	}
 	if i.options.demo(i.selected) {
-		return ensureDemoTx(t, i.selected.Origin)
+		return a.ensureDemoTx(t, i.selected.Origin)
 	}
 	return nil
 }

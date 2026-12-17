@@ -197,6 +197,10 @@ func (a *App) evaluate(ctx context.Context) (err error) {
 		return e
 	}
 	active := conditions(cfg, s)
+	if e = a.keyConditions(active); e != nil {
+		return e
+	}
+	a.protectionConditions(active)
 	if e = a.backupConditions(active); e != nil {
 		return e
 	}
@@ -240,7 +244,7 @@ func (a *App) configureAlerts(w http.ResponseWriter, r *http.Request, p principa
 		if _, e := t.Exec("INSERT INTO meta VALUES('alert-policy',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", asJSON(cfg)); e != nil {
 			return e
 		}
-		return audit(t, p.Name, "", "alert.policy", cfg)
+		return a.audit(t, p.Name, "", "alert.policy", cfg)
 	})
 	if e != nil {
 		return nil, e
@@ -263,7 +267,7 @@ func (a *App) acknowledge(w http.ResponseWriter, r *http.Request, p principal) (
 		if n, _ := res.RowsAffected(); n != 1 {
 			return problem(409, "state_changed", "告警已确认或恢复，请刷新")
 		}
-		return audit(t, p.Name, "", "alert.ack", id)
+		return a.audit(t, p.Name, "", "alert.ack", id)
 	})
 	return object{"success": true}, e
 }

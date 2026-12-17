@@ -120,7 +120,7 @@ func (a *App) editBrand(w http.ResponseWriter, r *http.Request, p principal) (an
 		if _, e := t.Exec("INSERT INTO meta VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", "brand/"+id, asJSON(v)); e != nil {
 			return e
 		}
-		return audit(t, p.Name, id, "site.brand", object{"brand": v.Brand, "color": v.Color, "hasLogo": v.Logo != "", "size": v.Size})
+		return a.audit(t, p.Name, id, "site.brand", object{"brand": v.Brand, "color": v.Color, "hasLogo": v.Logo != "", "size": v.Size})
 	})
 	return v, e
 }

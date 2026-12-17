@@ -157,6 +157,12 @@ try {
   )
   await post('security/passkeys/finish/' + ceremony.id + '?label=upgraded', credential)
   assert.equal((await get('security')).keys.length, 1)
+  const siteKeyPath = 'sites/' + created.site.id + '/key'
+  const before = await get('keys?site=' + created.site.id)
+  assert.equal(before[0].status, 'active')
+  await post(siteKeyPath, { code: recovery.codes[2], revoke: true })
+  await post('keys', { purpose: 'archive', code: recovery.codes[3] })
+  await post('keys', { purpose: 'field', code: recovery.codes[4] })
   const preview = await post('backups/' + archive + '/preview', {})
   assert.equal(preview.instance, list.instance)
   assert.equal(preview.changes.length, 2)
@@ -176,13 +182,20 @@ try {
   assert.equal(state.user, null)
   await post('login', { name: 'admin', password: pwd, code: code(secret, 1) })
   const security = await get('security')
-  assert.equal(security.remaining, 8)
+  assert.equal(security.remaining, 5)
   assert.equal(security.keys[0].label, 'upgraded')
   assert.ok((await get('backups')).items.some((i) => i.kind === 'safety'))
-  assert.ok((await get('sites')).sites.some((i) => i.id === created.site.id && i.active))
+  assert.ok((await get('sites')).sites.some((i) => i.id === created.site.id && !i.active))
+  assert.equal((await get('keys?site=' + created.site.id))[0].status, 'revoked')
+  assert.ok(
+    (await get('keys')).some((v) => v.purpose === 'archive' && v.status === 'active' && v.version === 2),
+  )
+  const checked = await post('protection/check', {})
+  assert.equal(checked.check.audit, true)
+  assert.equal(checked.check.database, true)
   assert.equal((await get('analysis?section=business')).items[0].completed, 1)
   console.log(
-    'PASS previous release -> new release with existing users, sites and metrics; legacy archive preview, full restore and new login',
+    'PASS previous release -> new release with existing users, sites and metrics; legacy archive preview, rekey, full restore, revocation, audit and new login',
   )
 } finally {
   await browser?.close()

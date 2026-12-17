@@ -52,10 +52,15 @@ func (s securityPolicy) allows(ip string) bool {
 	return allowed
 }
 
-func recordLogin(t *sql.Tx, r *http.Request, uid, method string) error {
+func (a *App) recordLogin(t *sql.Tx, r *http.Request, uid, method string) error {
 	ua := []rune(r.UserAgent())
 	device := string(ua[:min(180, len(ua))])
 	ip := clientIP(r)
+	index := a.deviceIndex(uid, ip, device)
+	box, e := a.protectDevice(t, uid, ip, device)
+	if e != nil {
+		return e
+	}
 	alert := ""
 	switch method {
 	case "failed":
@@ -64,15 +69,15 @@ func recordLogin(t *sql.Tx, r *http.Request, uid, method string) error {
 		alert = "使用恢复码登录"
 	default:
 		var known, prior bool
-		if e := t.QueryRow(`SELECT EXISTS(SELECT 1 FROM login_log WHERE user_id=? AND method!='failed' AND device=? AND ip=?),
- EXISTS(SELECT 1 FROM login_log WHERE user_id=? AND method!='failed')`, uid, device, ip, uid).Scan(&known, &prior); e != nil {
+		if e := t.QueryRow(`SELECT EXISTS(SELECT 1 FROM login_log WHERE user_id=? AND method!='failed' AND ip=?),
+ EXISTS(SELECT 1 FROM login_log WHERE user_id=? AND method!='failed')`, uid, index, uid).Scan(&known, &prior); e != nil {
 			return e
 		}
 		if prior && !known {
 			alert = "新的登录设备或地址"
 		}
 	}
-	_, e := t.Exec("INSERT INTO login_log(user_id,at,ip,device,method,alert) VALUES(?,?,?,?,?,?)", uid, stamp(), ip, device, method, alert)
+	_, e = t.Exec("INSERT INTO login_log(user_id,at,ip,device,method,alert) VALUES(?,?,?,?,?,?)", uid, stamp(), index, box, method, alert)
 	return e
 }
 
@@ -103,9 +108,26 @@ func (a *App) security(w http.ResponseWriter, r *http.Request, p principal) (any
 	query("sessions", `SELECT i.id,started,seen,ip,device,s.digest=? AS current FROM sessions s JOIN session_info i USING(digest)
  WHERE user_id=? AND seen>? AND expires>? AND started>? ORDER BY seen DESC`, digest(c.Value), p.ID, stamp()-60*s.Idle, stamp(), stamp()-3600*s.Hours)
 	query("keys", "SELECT id,label,created FROM passkeys WHERE user_id=? ORDER BY created DESC", p.ID)
-	query("history", `SELECT l.id,at,name,ip,device,method,alert,handler,result FROM login_log l JOIN users u ON u.id=l.user_id WHERE user_id=? ORDER BY l.id DESC LIMIT 50`, p.ID)
-	query("alerts", `SELECT l.id,at,name,ip,device,method,alert,handler,result FROM login_log l JOIN users u ON u.id=l.user_id WHERE (user_id=? OR ?) AND alert!='' ORDER BY (handler='') DESC,l.id DESC LIMIT 100`, p.ID, p.owner())
+	query("history", `SELECT l.id,user_id,at,name,ip,device,method,alert,handler,result FROM login_log l JOIN users u ON u.id=l.user_id WHERE user_id=? ORDER BY l.id DESC LIMIT 50`, p.ID)
+	query("alerts", `SELECT l.id,user_id,at,name,ip,device,method,alert,handler,result FROM login_log l JOIN users u ON u.id=l.user_id WHERE (user_id=? OR ?) AND alert!='' ORDER BY (handler='') DESC,l.id DESC LIMIT 100`, p.ID, p.owner())
 	query("requests", `SELECT a.id,u.name,action,target,expires,reviewer,state,applicant!=? AND ? AS eligible FROM approvals a JOIN users u ON u.id=a.applicant WHERE (applicant=? OR ?) AND expires>? ORDER BY a.rowid DESC LIMIT 100`, p.ID, p.backup("approve"), p.ID, p.backup("approve"), stamp())
+	if e != nil {
+		return nil, e
+	}
+	for _, section := range []string{"sessions", "history", "alerts"} {
+		for _, entry := range out[section].([]object) {
+			uid, ok := entry["user_id"].(string)
+			if !ok {
+				uid = p.ID
+			}
+			delete(entry, "user_id")
+			pair, err := a.revealDevice(uid, entry["device"].(string))
+			if err != nil {
+				return nil, err
+			}
+			entry["ip"], entry["device"] = pair[0], pair[1]
+		}
+	}
 	return out, e
 }
 func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
@@ -158,7 +180,7 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 			if _, e = t.Exec("UPDATE meta SET value=? WHERE name='security'", asJSON(s)); e != nil {
 				return e
 			}
-			return audit(t, p.Name, "", "security.settings", s)
+			return a.audit(t, p.Name, "", "security.settings", s)
 		case "codes":
 			if _, e = t.Exec("DELETE FROM recovery_codes WHERE user_id=?", p.ID); e != nil {
 				return e
@@ -196,7 +218,7 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 				return notFound
 			}
 		}
-		return audit(t, p.Name, "", "security."+action, object{"id": b.ID, "result": b.Result})
+		return a.audit(t, p.Name, "", "security."+action, object{"id": b.ID, "result": b.Result})
 	}
 	var err error
 	if action == "settings" {
@@ -235,7 +257,7 @@ func (a *App) approved(ctx context.Context, p principal, action string, target a
 			if _, e = t.Exec("INSERT INTO approvals(id,applicant,action,target,expires) VALUES(?,?,?,?,?)", id, p.ID, action, body, stamp()+600); e != nil {
 				return e
 			}
-			return audit(t, p.Name, "", "approval.request", object{"id": id, "action": action, "target": target})
+			return a.audit(t, p.Name, "", "approval.request", object{"id": id, "action": action, "target": target})
 		}
 		if e != nil {
 			return e
@@ -247,7 +269,7 @@ func (a *App) approved(ctx context.Context, p principal, action string, target a
 		if _, e = t.Exec("UPDATE approvals SET state='used' WHERE id=?", id); e != nil {
 			return e
 		}
-		if e = audit(t, p.Name, "", "approval.used", object{"id": id, "action": action, "target": target}); e != nil {
+		if e = a.audit(t, p.Name, "", "approval.used", object{"id": id, "action": action, "target": target}); e != nil {
 			return e
 		}
 		return run(t)

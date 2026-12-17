@@ -111,7 +111,7 @@ func TestLargeBackup(t *testing.T) {
 	}
 	t.Logf("source %d bytes, backup & readback %s", info.Size, time.Since(start))
 	path := filepath.Join(t.TempDir(), "decoded.sqlite")
-	_, e = unpack(a.backupPath(info.ID), path, a.key("archive"))
+	_, e = unpack(a.backupPath(info.ID), path, a.archiveKey)
 	must(t, e)
 	db, e := sql.Open("sqlite", dbURL(path, true))
 	must(t, e)

@@ -30,22 +30,24 @@ type Config struct {
 
 type App struct {
 	Config
-	mu              sync.RWMutex // protects the active database generation
-	maintaining     atomic.Bool
-	fileLock        *flock.Flock
-	db              *database
-	master          []byte
-	epoch, instance string
-	limiter         *limiter
-	authSlots       chan struct{}
-	powSlots        chan struct{}
-	jobs            jobState
-	maintenanceInfo maintenanceStatus
-	health          healthWindow
-	healthState     monitorState
-	journalMu       sync.Mutex
-	stop            context.CancelFunc
-	workers         sync.WaitGroup
+	mu               sync.RWMutex // protects the active database generation
+	maintaining      atomic.Bool
+	fileLock         *flock.Flock
+	db               *database
+	master           []byte
+	epoch, instance  string
+	limiter          *limiter
+	authSlots        chan struct{}
+	powSlots         chan struct{}
+	jobs             jobState
+	maintenanceInfo  maintenanceStatus
+	health           healthWindow
+	healthState      monitorState
+	journalMu        sync.Mutex
+	protectionMu     sync.Mutex
+	protectionFailed atomic.Bool
+	stop             context.CancelFunc
+	workers          sync.WaitGroup
 }
 
 func Open(cfg Config) (*App, error) {
@@ -179,7 +181,7 @@ func (a *App) loadState() error {
 	if a.instance, e = a.db.meta("instance"); e != nil || a.instance == "" {
 		return errors.New("missing instance")
 	}
-	return nil
+	return a.initProtection()
 }
 
 var generationRE = regexp.MustCompile(`^[\w-]{22}$`)
@@ -234,6 +236,11 @@ func (a *App) Start() {
 			if !a.maintaining.Load() {
 				a.scheduled(ctx)
 				a.cleanup(ctx)
+				err := a.maintainProtection(ctx)
+				a.protectionFailed.Store(err != nil)
+				if ctx.Err() == nil {
+					report(err)
+				}
 			}
 			a.mu.RUnlock()
 			select {
@@ -360,6 +367,10 @@ func (a *App) Handler() http.Handler {
 	admin("POST /api/security/{action}", a.securityAction)
 	api("GET /api/session", a.session)
 	api("POST /api/logout", a.logout)
+	admin("GET /api/keys", a.keys)
+	admin("POST /api/keys", a.rotateInternal)
+	admin("GET /api/protection", a.protection)
+	admin("POST /api/protection/{action}", a.protectionAction)
 	admin("GET /api/users", a.users)
 	admin("POST /api/users/invite", a.invite)
 	admin("POST /api/users/{id}/toggle", a.toggleUser)
@@ -535,6 +546,6 @@ func (a *App) servePage(w http.ResponseWriter, r *http.Request) {
 
 func report(err error) {
 	if err != nil {
-		log.Printf("platform: %v", err)
+		log.Printf("platform: %s", redact(err.Error()))
 	}
 }

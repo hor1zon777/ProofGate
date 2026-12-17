@@ -36,6 +36,7 @@ import Logs from './Logs.vue'
 import UsersView from './Users.vue'
 import Backups from './Backups.vue'
 
+const Protection = defineAsyncComponent(() => import('./Protection.vue'))
 const Security = defineAsyncComponent(() => import('./Security.vue'))
 const Monitor = defineAsyncComponent(() => import('./Monitor.vue'))
 const Analysis = defineAsyncComponent(() => import('./Analysis.vue'))
@@ -69,6 +70,7 @@ const menus = computed(() => {
     { id: 'alerts', title: '告警中心', icon: BellRing, show: owner.value },
     { id: 'users', title: '成员与权限', icon: Users, show: owner.value },
     { id: 'security', title: '安全中心', icon: LockKeyhole, show: true },
+    { id: 'protection', title: '密钥与数据保护', icon: KeyRound, show: owner.value },
     { id: 'audit', title: '操作审计', icon: ScrollText, show: owner.value },
   ].filter((n) => n.show)
 })
@@ -275,6 +277,7 @@ async function savePassword() {
           :key="current.id"
           :audit="current.id === 'audit'"
         />
+        <Protection v-else-if="current.id === 'protection'" />
         <Security v-else-if="current.id === 'security'" />
         <UsersView v-else-if="current.id === 'users'" />
         <Backups v-else-if="current.id === 'backups'" />

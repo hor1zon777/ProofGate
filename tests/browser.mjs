@@ -29,7 +29,7 @@ const program = resolve(
   process.env.POW_BINARY ||
     'artifacts/browser-bin/proofgate' + (process.platform === 'win32' ? '.exe' : ''),
 )
-const child = spawn(program, ['-addr', address, '-data', temp], {
+const child = spawn(program, ['-addr', address, '-data', join(temp, 'data')], {
   windowsHide: true,
   stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -85,7 +85,7 @@ try {
     if (page.url().startsWith(origin + '/admin')) {
       const badge = page.locator('.version-badge')
       await badge.waitFor({ state: 'visible' })
-      assert.equal(await badge.innerText(), 'v1.7')
+      assert.equal(await badge.innerText(), 'v1.8')
     }
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
@@ -228,6 +228,14 @@ try {
   await click('显示')
   const [id, secret] = await page.locator('dialog code').allTextContents()
   await click('已妥善保存')
+  await click('密钥记录')
+  await text('站点凭据 v1')
+  await page.locator('dialog').getByRole('button', { name: '关闭' }).click()
+  await click('轮换密钥')
+  await page.getByLabel('重叠期（分钟）').fill('30')
+  await page.getByLabel('业务反馈', { exact: true }).uncheck()
+  await snap('rotation')
+  await click('取消')
   await page
     .locator('article')
     .filter({ hasText: '业务接入示例' })
@@ -419,7 +427,7 @@ try {
   await mobile()
   await snap('analysis-mobile')
   await desktop()
-  await nav('告警中心')
+  await page.locator('aside nav a[href="#alerts"]').click()
   await click('告警阈值')
   await page.getByLabel('每秒请求峰值', { exact: true }).fill('1')
   await click('保存阈值')
@@ -459,6 +467,19 @@ try {
   await page.locator('input[inputmode=numeric]').fill(totp(key, 1))
   await click('登录')
   await page.locator('.trend canvas').waitFor()
+  await nav('密钥与数据保护')
+  await text('挑战签名 v1')
+  await click('立即校验')
+  await text('完整')
+  await snap('protection')
+  await mobile()
+  await snap('protection-mobile')
+  await desktop()
+  await click('轮换内部密钥')
+  await page.getByLabel('密钥用途').selectOption('archive')
+  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await click('确认轮换内部密钥')
+  await text('备份加密 v2')
   await nav('备份与恢复')
   await text('恢复前自动保护')
   await nav('数据总览')

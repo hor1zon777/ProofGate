@@ -37,11 +37,20 @@ func dbURL(path string, readonly bool) string {
 	if readonly {
 		return u.String() + "?mode=ro&_pragma=query_only(1)&" + args
 	}
-	return u.String() + "?_txlock=immediate&_pragma=synchronous(FULL)&" + args
+	return u.String() + "?_txlock=immediate&_pragma=synchronous(FULL)&_pragma=secure_delete(ON)&" + args
 }
 func openDB(path string, init bool) (*database, error) {
 	if !init {
 		if _, err := os.Stat(path); err != nil {
+			return nil, err
+		}
+	}
+	if init {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return nil, err
+		}
+		if err = f.Close(); err != nil {
 			return nil, err
 		}
 	}
@@ -76,7 +85,7 @@ func openDB(path string, init bool) (*database, error) {
 	if e = checkSchema(w); e != nil {
 		return nil, e
 	}
-	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema + securitySchema + evaluationSchema); e != nil {
+	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema + securitySchema + evaluationSchema + protectionSchema); e != nil {
 		return nil, e
 	}
 	// v1.0 wrote every metric inline. Mark those rows as already counted.
@@ -158,10 +167,6 @@ func (db *database) timedTx(ctx context.Context, budget time.Duration, fn func(*
 		return e
 	}
 	return t.Commit()
-}
-func audit(t *sql.Tx, actor, site, action string, details any) error {
-	_, err := t.Exec("INSERT INTO audit(at,actor,site,action,detail) VALUES(?,?,?,?,?)", stamp(), actor, site, action, asJSON(details))
-	return err
 }
 func (a *App) cleanup(ctx context.Context) {
 	now := stamp()

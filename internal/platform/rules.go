@@ -323,7 +323,7 @@ func (a *App) review(w http.ResponseWriter, r *http.Request, p principal) (any, 
 		if _, e = t.Exec("UPDATE decisions SET review=?,reviewer=?,reviewed=? WHERE id=? AND site=?", body.Label, p.Name, stamp(), flow, id); e != nil {
 			return e
 		}
-		return audit(t, p.Name, id, "decision.review", object{"flow": flow, "from": old, "to": body.Label})
+		return a.audit(t, p.Name, id, "decision.review", object{"flow": flow, "from": old, "to": body.Label})
 	})
 	return object{"success": true}, e
 }
