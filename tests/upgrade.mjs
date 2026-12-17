@@ -102,6 +102,43 @@ try {
     origins: ['https://portal.example'],
     actions: ['login'],
   })
+  // v1.9+ can contain a legacy invoice predating the correction ledger.
+  const op = randomBytes(18).toString('base64url')
+  const original = randomBytes(18).toString('base64url')
+  const business = async (path, payload) =>
+    context.request.post(origin + '/v1/' + path, {
+      headers: { Authorization: 'Bearer ' + created.secret },
+      data: { site: created.site.id, operation: op, ...payload },
+    })
+  const supportsCosts =
+    'templates' in (await get('sites')) &&
+    (await context.request.get(origin + '/api/analysis?section=experiments&site=local_demo')).ok()
+  if (supportsCosts) {
+    assert.equal(
+      (
+        await business('challenges', {
+          origin: 'https://portal.example',
+          action: 'login',
+          session: randomBytes(16).toString('hex'),
+          subject: randomBytes(16).toString('hex'),
+          remoteIp: '192.0.2.5',
+        })
+      ).status(),
+      200,
+    )
+    assert.equal(
+      (
+        await business('feedback', {
+          event: original,
+          kind: 'cost',
+          computeMicros: 300,
+          smsMicros: 0,
+          otherMicros: 0,
+        })
+      ).status(),
+      200,
+    )
+  }
   await post('backups', { note: 'previous release' })
   await page.waitForURL(origin + '/')
   const until = Date.now() + 10000
@@ -117,7 +154,7 @@ try {
   assert.equal(await start(next), '')
   const sites = await get('sites')
   assert.ok(sites.sites.some((v) => v.id === created.site.id && v.active))
-  const old = await get('dashboard')
+  const old = await get('dashboard?site=local_demo')
   assert.equal(old.counts.verified, 1)
   assert.equal(
     old.points.reduce((sum, item) => sum + item.issued, 0),
@@ -126,7 +163,7 @@ try {
   await page.reload()
   await page.getByText('自动验证', { exact: true }).click()
   await page.getByText('再试一次', { exact: true }).waitFor()
-  const current = await get('dashboard')
+  const current = await get('dashboard?site=local_demo')
   assert.equal(current.counts.verified, 2)
   assert.equal(
     current.points.reduce((sum, item) => sum + item.issued, 0),
@@ -167,6 +204,26 @@ try {
   const siteKeyPath = 'sites/' + created.site.id + '/key'
   const before = await get('keys?site=' + created.site.id)
   assert.equal(before[0].status, 'active')
+  if (supportsCosts) {
+    assert.equal(
+      (
+        await business('feedback', {
+          event: randomBytes(18).toString('hex'),
+          kind: 'adjust',
+          previous: original,
+          computeMicros: 250,
+          smsMicros: 0,
+          otherMicros: 0,
+        })
+      ).status(),
+      200,
+    )
+    const bill = await post('reconciliation', { site: created.site.id, operation: op })
+    assert.deepEqual(
+      bill.history.map((v) => v.compute),
+      [300, 250],
+    )
+  }
   await post(siteKeyPath, { code: recovery.codes[2], revoke: true })
   await post('keys', { purpose: 'archive', code: recovery.codes[3] })
   await post('keys', { purpose: 'field', code: recovery.codes[4] })
@@ -200,7 +257,14 @@ try {
   const checked = await post('protection/check', {})
   assert.equal(checked.check.audit, true)
   assert.equal(checked.check.database, true)
-  assert.equal((await get('analysis?section=business')).items[0].completed, 1)
+  assert.equal((await get('analysis?section=business&site=local_demo')).items[0].completed, 1)
+  if (supportsCosts) {
+    const bill = await post('reconciliation', { site: created.site.id, operation: op })
+    assert.deepEqual(
+      bill.history.map((v) => v.compute),
+      [300],
+    )
+  }
   const legacy = await get('analysis?section=experiments&site=local_demo')
   assert.equal(legacy.items[0].costSamples, 0)
   assert.equal(legacy.items[0].computePerThousand, null)

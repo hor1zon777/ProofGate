@@ -223,6 +223,7 @@ func (a *App) Start() {
 				a.mu.RLock()
 				if !a.maintaining.Load() {
 					report(a.db.aggregate(ctx))
+					report(a.db.refreshReports(ctx, 12))
 				}
 				a.mu.RUnlock()
 			}
@@ -348,6 +349,7 @@ func (a *App) Handler() http.Handler {
 	api("POST /v1/feedback", a.feedback)
 	api("POST /v1/observations", a.observeClient)
 	admin("GET /api/analysis", a.analysis)
+	admin("POST /api/reconciliation", a.reconcileCosts)
 	admin("GET /api/monitor", a.monitor)
 	admin("GET /api/alerts", a.alerts)
 	admin("POST /api/alerts/config", a.configureAlerts)

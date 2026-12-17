@@ -137,10 +137,18 @@ func TestExperimentCostsAndGroups(t *testing.T) {
 	if group["sample"] != 62.0 || group["coverage"] != 1.0 || group["computePerThousand"] != 6.0/62 || group["smsPerThousand"] != 3000.0/62 || group["costPerValidRegistration"] != 0.0601 {
 		t.Fatal(group)
 	}
-	_, e := a.db.write.Exec("DELETE FROM business_costs WHERE flow=(SELECT id FROM flows WHERE version=2 LIMIT 1)")
+	var missing string
+	must(t, a.db.read.QueryRow("SELECT operation FROM flows WHERE version=2 LIMIT 1").Scan(&missing))
+	_, e := a.db.write.Exec("DELETE FROM business_costs WHERE flow=(SELECT id FROM flows WHERE site=? AND operation=?)", siteID, missing)
 	must(t, e)
 	if read("&version=2")[0]["computePerThousand"] != nil {
 		t.Fatal("missing fee counted as zero")
+	}
+	cost["operation"], cost["event"], cost["computeMicros"] = missing, random(18), 100
+	post(200)
+	post(200)
+	if got := read("&version=2")[0]; got["computePerThousand"] != group["computePerThousand"] || got["costCoverage"] != 1.0 {
+		t.Fatal("missing invoice not reconciled", got)
 	}
 	_, e = a.db.write.Exec("UPDATE users SET role='reader',site=?", demoID)
 	must(t, e)

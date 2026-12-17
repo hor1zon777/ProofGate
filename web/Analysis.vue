@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ChartNoAxesColumn, LoaderCircle, ArrowRight, Info, SlidersHorizontal } from '@lucide/vue'
 import { api, app, owner, errorText, reasons, siteLabel } from './app'
+import Reconciliation from './Reconciliation.vue'
 import Experiments from './Experiments.vue'
 const tabs = {
   business: '业务转化',
@@ -9,6 +10,7 @@ const tabs = {
   rules: '规则效果',
   devices: '设备与计算',
   experiments: '对照与成本',
+  billing: '费用对账',
 }
 const dims = {
   tier: '移动端分档',
@@ -46,6 +48,10 @@ type Group = {
   solved: number
   verified: number
   completed: number
+  alternative: number
+  failed: number
+  explicitAbandon: number
+  pending: number
   abandoned: number
   timeout: number
   normal: number
@@ -134,7 +140,7 @@ const summary = computed(() => {
       [
         '已回传完成',
         fmt(t.completed),
-        t.completed ? '占复验通过的 ' + pct(t.completed, t.verified) : '暂无完成反馈',
+        t.completed ? '占已签发的 ' + pct(t.completed, t.issued) : '暂无完成反馈',
       ],
     ]
   if (tab.value === 'devices') {
@@ -164,7 +170,7 @@ const active = computed(() =>
 let seq = 0
 async function load() {
   const stamp = ++seq
-  if (tab.value === 'experiments') {
+  if (tab.value === 'experiments' || tab.value === 'billing') {
     error.value = ''
     loading.value = false
     return
@@ -227,7 +233,14 @@ onMounted(load)
         <option value="">所有动作</option>
         <option v-for="a in actions" :key="a">{{ a }}</option>
       </select>
-      <input v-model.lazy="version" type="number" min="1" placeholder="策略版本" style="max-width: 140px" />
+      <input
+        v-if="tab !== 'billing'"
+        v-model.lazy="version"
+        type="number"
+        min="1"
+        placeholder="策略版本"
+        style="max-width: 140px"
+      />
       <button class="link" @click="reset">重置</button>
     </div>
     <div class="spread wrap">
@@ -239,8 +252,9 @@ onMounted(load)
         <ArrowRight />
       </a>
     </div>
+    <Reconciliation v-if="tab === 'billing'" :site="app.selected" :action="action" :hours="hours" />
     <Experiments
-      v-if="tab === 'experiments'"
+      v-else-if="tab === 'experiments'"
       :site="app.selected"
       :action="action"
       :version="String(version || '')"
@@ -339,7 +353,8 @@ onMounted(load)
                 <th>签发</th>
                 <th>求解</th>
                 <th>复验</th>
-                <th>业务完成</th>
+                <th>业务完成 / 独立完成</th>
+                <th>失败 / 放弃 / 未知</th>
                 <th>超时上报</th>
                 <th>到期未求解</th>
                 <th>已复核滥用</th>
@@ -354,7 +369,10 @@ onMounted(load)
                 <td data-title="签发">{{ fmt(v.issued) }}</td>
                 <td data-title="求解">{{ fmt(v.solved) }}</td>
                 <td data-title="复验">{{ fmt(v.verified) }}</td>
-                <td data-title="业务完成">{{ v.completed ? fmt(v.completed) : '—' }}</td>
+                <td data-title="业务完成 / 独立完成">{{ fmt(v.completed) }} / {{ v.alternative }}</td>
+                <td data-title="失败 / 放弃 / 未知">
+                  {{ v.failed }} / {{ v.explicitAbandon }} / {{ v.pending }}
+                </td>
                 <td data-title="超时上报">{{ v.timeout }}</td>
                 <td data-title="到期未求解">{{ v.abandoned }}</td>
                 <td data-title="已复核滥用">

@@ -83,6 +83,10 @@ export const stages: Record<string, string> = {
   issued: '挑战签发',
   solved: '计算通过',
   verified: '复验通过',
+  business_completed: '独立业务完成',
+  business_failed: '独立业务失败',
+  business_abandoned: '明确放弃',
+  business_unknown: '业务结果未知',
   completed: '业务完成',
   denied: '请求拒绝',
   abuse: '确认滥用',
@@ -104,6 +108,7 @@ export const reasons: Record<string, string> = {
   invalid_ticket: '票据无效或已使用',
   spent_proof: '挑战不可用',
   demo: '本地体验',
+  alternative: '独立业务核验',
   feedback: '业务反馈',
 }
 export const roleGrants: Record<string, string> = {

@@ -298,6 +298,16 @@ func (a *App) analysis(w http.ResponseWriter, r *http.Request, p principal) (any
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
+	if section == "experiments" && r.URL.Query().Get("window") == "mature" {
+		id := r.URL.Query().Get("site")
+		if id == "" {
+			return nil, invalid("请选择单个站点")
+		}
+		if !p.can(id) {
+			return nil, denied
+		}
+		return a.matureReport(r.WithContext(ctx), id)
+	}
 	if section == "experiments" {
 		return a.experiments(ctx, r, f)
 	}
@@ -307,12 +317,16 @@ func (a *App) analysis(w http.ResponseWriter, r *http.Request, p principal) (any
 	var stmt string
 	switch section {
 	case "business":
-		stmt = `SELECT f.site,f.action,count(*) issued,count(solved) solved,count(verified) verified,count(completed) completed,
+		stmt = `SELECT f.site,f.action,count(*) issued,count(solved) solved,count(verified) verified,count(coalesce(f.completed,case when b.result='completed' then b.at end)) completed,
+ count(*) FILTER(WHERE b.result='completed') alternative,
+ count(*) FILTER(WHERE b.result='failed' AND f.completed IS NULL) failed,
+ count(*) FILTER(WHERE b.result='abandoned' AND f.completed IS NULL) explicitAbandon,
+ count(*) FILTER(WHERE f.completed IS NULL AND coalesce(b.result,'unknown')='unknown') pending,
   count(CASE WHEN solved IS NULL AND expires<=unixepoch() THEN 1 END) abandoned,
   count(CASE WHEN verified IS NOT NULL AND coalesce(nullif(d.review,''),f.verdict)='legitimate' THEN 1 END) normal,
   count(CASE WHEN verified IS NOT NULL AND coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END) abuse,
   count(CASE WHEN outcome='timeout' THEN 1 END) timeout
-  FROM (SELECT * FROM flows WHERE ` + f.where + `) f LEFT JOIN decisions d ON d.id=f.id LEFT JOIN outcomes o ON o.flow=f.id
+  FROM (SELECT * FROM flows WHERE ` + f.where + `) f LEFT JOIN decisions d ON d.id=f.id LEFT JOIN outcomes o ON o.flow=f.id LEFT JOIN business_results b ON b.flow=f.id
   GROUP BY f.site,f.action ORDER BY issued DESC LIMIT 500`
 	case "risk", "rules":
 		f.where = strings.Replace(f.where, "created", "at", 1)
@@ -320,10 +334,10 @@ func (a *App) analysis(w http.ResponseWriter, r *http.Request, p principal) (any
 		if section == "rules" {
 			key = "d.rule"
 		}
-		stmt = `SELECT ` + key + ` AS name,d.effect,count(*) total,count(f.verified) verified,count(f.completed) completed,
+		stmt = `SELECT ` + key + ` AS name,d.effect,count(*) total,count(f.verified) verified,count(coalesce(f.completed,case when b.result='completed' then b.at end)) completed,
    count(CASE WHEN coalesce(nullif(d.review,''),f.verdict)='legitimate' THEN 1 END) normal,
    count(CASE WHEN coalesce(nullif(d.review,''),f.verdict)='abuse' THEN 1 END) abuse
-   FROM (SELECT * FROM decisions WHERE ` + f.where + `) d LEFT JOIN flows f ON f.id=d.id
+   FROM (SELECT * FROM decisions WHERE ` + f.where + `) d LEFT JOIN flows f ON f.id=d.id LEFT JOIN business_results b ON b.flow=d.id
    GROUP BY 1,2 ORDER BY total DESC LIMIT 500`
 	default:
 		return nil, invalid("分析维度无效")

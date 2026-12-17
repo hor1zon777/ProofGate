@@ -243,6 +243,9 @@ func (a *App) siteVerify(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 func (a *App) verify(ctx context.Context, s site, b verifyBody, demo bool) (any, error) {
 	start := time.Now()
+	if trace, ok := ctx.Value(txTraceKey{}).(*txTrace); ok {
+		defer func() { trace.verify = time.Since(start) }()
+	}
 	if !s.accepts(b.binding) || len(b.Token) != 43 {
 		return nil, invalidTicket
 	}
@@ -299,8 +302,11 @@ func (a *App) feedback(w http.ResponseWriter, r *http.Request) (any, error) {
 		if e := s.current(t); e != nil {
 			return e
 		}
-		if b.Kind == "cost" {
-			return b.cost(t)
+		switch b.Kind {
+		case "cost", "adjust":
+			return a.settle(t, b, s.credential)
+		case "business":
+			return a.independentResult(t, b)
 		}
 		var id, action, risk string
 		var ver int

@@ -41,6 +41,10 @@ go test -race -count=1 ./...
 
 在至少有 12 GiB 可用临时空间时，设置 `POW_LARGE_BACKUP=1` 并执行 `go test -run TestLargeBackup -count=1 -timeout 15m ./internal/platform`。常规测试默认跳过大文件测试。实测跨过原 2 GiB 限制，未测试 64 GiB 满容量。
 
+## v1.10 业务反馈与对账
+
+`go test -count=1 -run 'TestLedger|TestExperiment|TestGrayRollback' ./internal/platform` 检查未核销的独立完成、事件重试、乱序、复核撤回、单笔缺单补报、冲正链、审计和隔离权限。对比有无小时汇总的结果。浏览器覆盖键盘替代验证、查询单笔和观察窗口切换。使用 v1.9.1 旧程序创建费用原单，升级后追加冲正，再恢复旧快照并核对原金额。测试均为合成业务记录，未发生真实支付。
+
 ## v1.9.1 交付检查
 
 浏览器覆盖跨有效期恢复、资源加载超时、阶段数据回传、切站恢复、编辑冲突和重新模拟。使用 `$env:POW_BATCHES='5'` 后运行 `node tests/performance.mjs webkit`，以 `node tests/aggregate.mjs <输出目录>` 合并脱敏逐次样本。缓存命中以浏览器资源计时的零传输量推断，不支持时留空。

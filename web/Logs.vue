@@ -29,6 +29,7 @@ const labels: Record<string, string> = {
   'recovery.offline': '离线恢复',
   'protection.export': '导出脱敏数据',
   'protection.retention': '修改数据保留期',
+  'cost.adjust': '业务费用冲正',
   'policy.auto_rollback': '策略自动回滚',
   'ban.add': '添加封禁',
   'ban.removed': '解除封禁',

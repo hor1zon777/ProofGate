@@ -85,7 +85,10 @@ func openDB(path string, init bool) (*database, error) {
 	if e = checkSchema(w); e != nil {
 		return nil, e
 	}
-	if _, e = w.Exec(decisionSchema + analyticsSchema + alertSchema + securitySchema + evaluationSchema + protectionSchema); e != nil {
+	if _, e = w.Exec(decisionSchema + analyticsSchema + ledgerSchema + alertSchema + securitySchema + evaluationSchema + protectionSchema); e != nil {
+		return nil, e
+	}
+	if e = initReports(db); e != nil {
 		return nil, e
 	}
 	// v1.0 wrote every metric inline. Mark those rows as already counted.
@@ -155,10 +158,23 @@ func (db *database) meta(name string) (string, error) {
 func (db *database) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return db.timedTx(ctx, 5*time.Second, fn)
 }
+
+// Optional phase observer for the isolated HTTP capacity harness.
+type txTraceKey struct{}
+type txTrace struct{ begin, commit, verify time.Duration }
+
 func (db *database) timedTx(ctx context.Context, budget time.Duration, fn func(*sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	trace, _ := ctx.Value(txTraceKey{}).(*txTrace)
+	var start time.Time
+	if trace != nil {
+		start = time.Now()
+	}
 	t, e := db.write.BeginTx(ctx, nil)
+	if trace != nil {
+		trace.begin = time.Since(start)
+	}
 	if e != nil {
 		return e
 	}
@@ -166,7 +182,14 @@ func (db *database) timedTx(ctx context.Context, budget time.Duration, fn func(*
 	if e = fn(t); e != nil {
 		return e
 	}
-	return t.Commit()
+	if trace != nil {
+		start = time.Now()
+	}
+	e = t.Commit()
+	if trace != nil {
+		trace.commit = time.Since(start)
+	}
+	return e
 }
 func (a *App) cleanup(ctx context.Context) {
 	now := stamp()

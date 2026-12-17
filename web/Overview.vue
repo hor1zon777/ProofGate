@@ -258,7 +258,9 @@ function resetFilters() {
               </div>
             </div>
           </div>
-          <div class="foot-note">按签发时间统计，业务完成依赖接入端回传。</div>
+          <div class="foot-note">
+            按签发时间统计。业务完成含独立核验完成 {{ counts.alternative || 0 }} 次，按操作去重。
+          </div>
         </section>
       </div>
       <section class="card">
@@ -288,7 +290,7 @@ function resetFilters() {
           </div>
           <div class="quality">
             <div>
-              <span>挑战放弃率</span>
+              <span>到期未解出率</span>
               <strong>{{ percent(counts.abandoned, counts.issued) }}</strong>
               <small>到期未完成计算</small>
             </div>

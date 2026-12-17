@@ -110,6 +110,7 @@ try {
   await nav('安全中心')
   await click('生成恢复码')
   await page.locator('dialog input').fill(totp(key))
+  const firstMFA = Date.now()
   await click('确认生成恢复码')
   const codes = (await page.locator('dialog pre').innerText()).trim().split('\n')
   assert.equal(codes.length, 10)
@@ -494,6 +495,7 @@ try {
   alternate.setDefaultTimeout(9000)
   await alternate.addInitScript(() => Object.defineProperty(window, 'WebAssembly', { value: undefined }))
   await alternate.goto(host)
+  const alternativeIssued = alternate.waitForResponse((r) => r.url().endsWith('/captcha/challenge'))
   const failed = alternate.waitForRequest((r) => r.url().endsWith('/v1/observations'))
   await alternate.frameLocator('iframe').getByRole('button').click()
   assert.equal((await failed).postDataJSON().outcome, 'unsupported')
@@ -515,6 +517,28 @@ try {
     alternativeCode,
   )
   assert.equal(replay, 403)
+  const operation = (await (await alternativeIssued).json()).parameters.data.operation
+  const business = await (
+    await context.request.get(origin + '/api/analysis?section=business&site=' + id + '&version=6')
+  ).json()
+  assert.equal(business.items[0].alternative, 1)
+  assert.equal(business.items[0].completed, 2)
+  assert.equal(business.items[0].verified, 1)
+  const postCost = async (data) => {
+    const r = await context.request.post(origin + '/v1/feedback', {
+      headers: { Authorization: 'Bearer ' + secret },
+      data: { site: id, operation, computeMicros: 100, smsMicros: 0, otherMicros: 0, ...data },
+    })
+    assert.equal(r.status(), 200)
+  }
+  const original = randomBytes(18).toString('hex')
+  await postCost({ kind: 'cost', event: original })
+  await postCost({
+    kind: 'adjust',
+    event: randomBytes(18).toString('hex'),
+    previous: original,
+    computeMicros: 95,
+  })
   await alternate.close()
   console.log('PASS unsupported WASM, keyboard alternative and replay rejection')
   await nav('验证日志')
@@ -552,6 +576,24 @@ try {
   await mobile()
   await snap('experiments-mobile')
   await desktop()
+  await click('过观察期')
+  await text('过观察期 · 回滚依据')
+  await click('实时决策')
+  await text('业务成本')
+  await click('费用对账')
+  await text('每日结算明细')
+  await page.getByLabel('匿名操作编号').fill(operation)
+  await click('查询单笔')
+  await page.getByText('关联前序 ' + original).waitFor()
+  await page.getByText(/冲正 · /).waitFor()
+  await click('刷新汇总')
+  await page.locator('.report-card tbody tr').first().waitFor()
+  await page.getByLabel('匿名操作编号').fill('')
+  await snap('billing')
+  await mobile()
+  await snap('billing-mobile')
+  await desktop()
+  await click('对照与成本')
   await page.getByLabel('对照方式').selectOption('rollout')
   await text('业务成本')
   await click('设备与计算')
@@ -591,6 +633,9 @@ try {
   const confirmation = await page.locator('dialog code').textContent()
   await page.locator('dialog input').first().fill(confirmation)
   await page.locator('dialog input').last().fill(codes.pop())
+  // The real account limiter admits eight immediate reauths and refills
+  // one every 15 seconds. Let requests nine and ten earn their slots.
+  await page.waitForTimeout(Math.max(0, firstMFA + 16000 - Date.now()))
   await click('确认正式恢复')
   await text('登录控制台')
   await snap('login')
@@ -610,6 +655,7 @@ try {
   await click('轮换内部密钥')
   await page.getByLabel('密钥用途').selectOption('archive')
   await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await page.waitForTimeout(Math.max(0, firstMFA + 31000 - Date.now()))
   await click('确认轮换内部密钥')
   await text('备份加密 v2')
   await nav('备份与恢复')

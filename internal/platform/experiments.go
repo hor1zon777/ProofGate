@@ -2,13 +2,13 @@ package platform
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
 	"strings"
 )
 
 // CNY millionths. Missing values are different from an explicitly free operation.
 type feedbackBody struct {
+	Result, Previous                      string
 	Site, Operation, Event, Kind          string
 	ComputeMicros, SMSMicros, OtherMicros *int64
 }
@@ -17,14 +17,23 @@ func (b feedbackBody) validate() error {
 	if !opRE.MatchString(b.Operation) || !opRE.MatchString(b.Event) {
 		return invalid("业务反馈无效")
 	}
+	if b.Kind != "business" && b.Result != "" || b.Kind != "adjust" && b.Previous != "" {
+		return invalid("反馈字段与事件不匹配")
+	}
 	switch b.Kind {
-	case "cost":
+	case "cost", "adjust":
+		if b.Kind == "adjust" && (!opRE.MatchString(b.Previous) || b.Event == b.Previous) {
+			return invalid("冲正需要不同的前序事件编号")
+		}
 		for _, v := range []*int64{b.ComputeMicros, b.SMSMicros, b.OtherMicros} {
 			if v == nil || *v < 0 || *v > 1_000_000_000 {
 				return invalid("请提供完整的非负整数费用，每项不超过 10 亿微元")
 			}
 		}
-	case "completed", "legitimate", "abuse":
+	case "business", "completed", "legitimate", "abuse":
+		if b.Kind == "business" && b.Result != "completed" && b.Result != "failed" && b.Result != "abandoned" && b.Result != "unknown" {
+			return invalid("独立业务结果无效")
+		}
 		if b.ComputeMicros != nil || b.SMSMicros != nil || b.OtherMicros != nil {
 			return invalid("费用需使用独立成本事件")
 		}
@@ -34,73 +43,20 @@ func (b feedbackBody) validate() error {
 	return nil
 }
 
-// Cost accounting includes issued challenges that never reached verification.
-// It cannot update the ticket, business completion or review verdict.
-func (b feedbackBody) cost(t *sql.Tx) error {
-	var flow string
-	if e := t.QueryRow("SELECT id FROM flows WHERE site=? AND operation=?", b.Site, b.Operation).Scan(&flow); e != nil {
-		if e == sql.ErrNoRows {
-			return notFound
-		}
-		return e
-	}
-	res, e := t.Exec("INSERT INTO feedback VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING", b.Site, b.Event, b.Operation, b.Kind, stamp())
-	if e != nil {
-		return e
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		var exact bool
-		if e = t.QueryRow(`SELECT EXISTS(SELECT 1 FROM feedback f JOIN business_costs c ON c.flow=?
-   WHERE f.site=? AND f.event=? AND f.operation=? AND f.kind='cost' AND c.compute=? AND c.sms=? AND c.other=?)`,
-			flow, b.Site, b.Event, b.Operation, *b.ComputeMicros, *b.SMSMicros, *b.OtherMicros).Scan(&exact); e != nil {
-			return e
-		}
-		if !exact {
-			return problem(409, "duplicate_feedback", "费用事件与已入账记录不一致")
-		}
-		return nil
-	}
-	_, e = t.Exec("INSERT INTO business_costs VALUES(?,?,?,?)", flow, *b.ComputeMicros, *b.SMSMicros, *b.OtherMicros)
-	return e
-}
-
 const minExperimentSamples = 30
 
 func (a *App) experiments(ctx context.Context, r *http.Request, f filter) (any, error) {
 	// Apply the same role-scoped filter as other reports, before joining
 	// optional downstream data. A rejected decision has no flow.
 	f.where = strings.Replace(f.where, "created", "at", 1)
+	if window := r.URL.Query().Get("window"); window != "" && window != "live" {
+		return nil, invalid("未知观察窗口")
+	}
 	split := r.URL.Query().Get("split")
 	if split != "" && split != "version" && split != "rollout" {
 		return nil, invalid("未知实验分组")
 	}
-	stmt := `WITH samples AS (
- SELECT d.site,d.action,d.version,d.effect,d.at,
- CASE WHEN ?='version' THEN 'all'
-      WHEN json_extract(d.features,'$.rollout') BETWEEN 1 AND 99 AND json_extract(d.features,'$.group') IS NOT NULL THEN
-       CASE WHEN json_extract(d.features,'$.group')<json_extract(d.features,'$.rollout') THEN 'treatment' ELSE 'control' END
-      ELSE 'unassigned' END arm,
- coalesce(nullif(d.review,''),f.verdict,'') label, f.id flow,f.completed,f.verified,o.outcome,
- c.compute,c.sms,c.other
- FROM (SELECT * FROM decisions WHERE ` + f.where + `) d
- LEFT JOIN flows f ON f.id=d.id LEFT JOIN outcomes o ON o.flow=d.id LEFT JOIN business_costs c ON c.flow=d.id
- )
- SELECT site,action,version,arm,min(at) AS first,max(at) AS last,count(*) sample,count(flow) issued,count(verified) verified,count(completed) completed,
- count(*) FILTER(WHERE label IN ('legitimate','abuse')) reviewed,
- count(*) FILTER(WHERE label='legitimate') normal,
- count(flow) FILTER(WHERE label='legitimate') normalIssued,
- count(completed) FILTER(WHERE label='legitimate') normalCompleted,
- count(*) FILTER(WHERE label='legitimate' AND outcome='timeout') normalTimeout,
- count(*) FILTER(WHERE label='legitimate' AND effect IN ('hard','deny')) falseReject,
- count(*) FILTER(WHERE label='legitimate' AND effect='step_up') normalStepUp,
- count(*) FILTER(WHERE label='abuse') abuse,
- count(*) FILTER(WHERE label='abuse' AND effect IN ('hard','deny','step_up')) intercepted,
- count(compute) costSamples,sum(compute) computeMicros,sum(sms) smsMicros,sum(other) otherMicros
- FROM samples GROUP BY site,action,version,arm ORDER BY site,action,version DESC,arm LIMIT 501`
-	if split == "" {
-		split = "version"
-	}
-	args := append([]any{split}, f.args...)
+	stmt, args := reportQuery(f, split)
 	rows, e := a.db.read.QueryContext(ctx, stmt, args...)
 	if e != nil {
 		return nil, e
@@ -121,6 +77,8 @@ func (a *App) experiments(ctx context.Context, r *http.Request, f filter) (any, 
 				row[key] = float64(num) / float64(den)
 			}
 		}
+		rate("costCoverage", n("costSamples"), n("issued"), 1)
+		rate("allTimeoutRate", n("timeouts"), n("issued"), minExperimentSamples)
 		rate("coverage", n("reviewed"), n("sample"), 1)
 		rate("abuseRate", n("abuse"), n("reviewed"), minExperimentSamples)
 		rate("completionRate", n("normalCompleted"), n("normal"), minExperimentSamples)
@@ -138,5 +96,5 @@ func (a *App) experiments(ctx context.Context, r *http.Request, f filter) (any, 
 			}
 		}
 	}
-	return object{"items": items, "minimum": minExperimentSamples, "truncated": truncated, "from": f.since, "to": f.now}, nil
+	return object{"items": items, "window": "live", "includesHard": true, "minimum": minExperimentSamples, "truncated": truncated, "from": f.since, "to": f.now}, nil
 }

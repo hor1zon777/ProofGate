@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
-import { api, errorText, siteLabel, time } from './app'
+import Evaluation from './Evaluation.vue'
+import { app, api, errorText, siteLabel, time } from './app'
 
 const props = defineProps<{ site: string; action: string; version: string; hours: number }>()
+const mature = ref(false)
+const targetSite = computed(() => app.sites.find((v) => v.id === props.site))
 type Rate = number | null
 interface Cohort {
   site: string
@@ -18,6 +21,15 @@ interface Cohort {
   normalIssued: number
   normalCompleted: number
   normalTimeout: number
+  allTimeoutRate: Rate
+  timeouts: number
+  costCoverage: Rate
+  pending: number
+  hard: number
+  alternative: number
+  failed: number
+  abandoned: number
+  completed: number
   falseReject: number
   normalStepUp: number
   abuse: number
@@ -74,6 +86,13 @@ const comparison = computed(() => {
     ['决策样本', String(b.sample), String(r.sample)],
     ['复核覆盖率', pct(b.coverage), pct(r.coverage)],
     ['正常完成率', pct(b.completionRate), pct(r.completionRate)],
+    ['全部签发超时率', pct(b.allTimeoutRate), pct(r.allTimeoutRate)],
+    ['待反馈 / 签发', b.pending + ' / ' + b.issued, r.pending + ' / ' + r.issued],
+    [
+      '费用覆盖率',
+      b.costCoverage === null ? '—' : pct(b.costCoverage),
+      r.costCoverage === null ? '—' : pct(r.costCoverage),
+    ],
     ['正常计算超时率', pct(b.timeoutRate), pct(r.timeoutRate)],
     ['已复核滥用率', pct(b.abuseRate), pct(r.abuseRate)],
     ['已确认滥用受限', b.intercepted + ' / ' + b.abuse, r.intercepted + ' / ' + r.abuse],
@@ -105,6 +124,12 @@ watch(references, (list) => {
 let seq = 0
 async function load() {
   const id = ++seq
+  if (mature.value) {
+    pending.value = false
+    report.value = undefined
+    error.value = ''
+    return
+  }
   pending.value = true
   error.value = ''
   report.value = undefined
@@ -128,10 +153,27 @@ async function load() {
     if (id === seq) pending.value = false
   }
 }
-watch(() => [props.site, props.action, props.version, props.hours, split.value], load, { immediate: true })
+watch(() => [props.site, props.action, props.version, props.hours, split.value, mature.value], load, {
+  immediate: true,
+})
 </script>
 <template>
-  <section class="card pad stack">
+  <div class="tools">
+    <button class="btn" :class="{ primary: !mature }" @click="mature = false">实时决策</button>
+    <button class="btn" :class="{ primary: mature }" @click="mature = true">过观察期</button>
+  </div>
+  <template v-if="mature">
+    <p class="notice">使用发布评估的固定 30 天窗口和最新两版，忽略上方周期及版本筛选。可按动作筛选。</p>
+    <Evaluation
+      v-if="targetSite"
+      :key="targetSite.id + ':' + action"
+      :site="targetSite"
+      :action="action"
+      analysis
+    />
+    <p v-else class="card pad">请选择站点查看回滚依据。</p>
+  </template>
+  <section v-else class="card pad stack">
     <div class="spread wrap">
       <h2>风控对照实验</h2>
       <select v-model="split" aria-label="对照方式">
@@ -143,7 +185,7 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value],
     <p v-if="error" class="notice danger">{{ error }}</p>
     <template v-if="report">
       <p class="small">
-        {{ time(report.from) }} 至 {{ time(report.to) }} ·
+        含硬限制和仍在观察期的请求。{{ time(report.from) }} 至 {{ time(report.to) }} ·
         {{
           split === 'version'
             ? '比较同一站点和动作的不同策略版本。清空版本筛选可查看历史基线。'
@@ -200,7 +242,7 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value],
         <div>
           <h2>用户影响与已确认滥用</h2>
           <p>
-            人工复核优先于业务反馈。除复核覆盖率外，各比例的分母至少需要
+            人工复核优先于业务反馈。除复核和费用覆盖率外，各比例的分母至少需要
             {{ report.minimum }} 条。复核数据不能推算全量误判率。
           </p>
         </div>
@@ -212,10 +254,11 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value],
               <th>分组</th>
               <th>样本 / 复核覆盖</th>
               <th>正常完成率</th>
-              <th>正常超时率</th>
+              <th>全部 / 正常超时率</th>
               <th>已复核滥用率</th>
               <th>正常误拒率</th>
               <th>正常追加验证</th>
+              <th>待反馈 / 签发</th>
             </tr>
           </thead>
           <tbody>
@@ -226,15 +269,17 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value],
               </td>
               <td data-title="样本 / 复核">
                 {{ v.sample }} · {{ pct(v.coverage) }}
-                <small>复核 {{ v.reviewed }} 条</small>
+                <small>复核 {{ v.reviewed }} 条 · 硬限制 {{ v.hard }} 条</small>
               </td>
               <td data-title="正常完成">
                 {{ pct(v.completionRate) }}
                 <small>{{ v.normalCompleted }} / {{ v.normal }}</small>
               </td>
-              <td data-title="正常超时">
+              <td data-title="全部 / 正常超时">
+                {{ pct(v.allTimeoutRate) }}
+                <small>全部 {{ v.timeouts }} / {{ v.issued }}</small>
                 {{ pct(v.timeoutRate) }}
-                <small>{{ v.normalTimeout }} / {{ v.normalIssued }}</small>
+                <small>正常 {{ v.normalTimeout }} / {{ v.normalIssued }}</small>
               </td>
               <td data-title="已复核滥用">
                 {{ pct(v.abuseRate) }}
@@ -245,6 +290,10 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value],
                 <small>{{ v.falseReject }} / {{ v.normal }}</small>
               </td>
               <td data-title="正常追加验证">{{ v.normalStepUp }}</td>
+              <td data-title="待反馈 / 签发">
+                {{ v.pending }} / {{ v.issued }}
+                <small>独立完成 {{ v.alternative }}</small>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -276,7 +325,10 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value],
           <tbody>
             <tr v-for="v in report.items" :key="key(v)">
               <td>{{ label(v) }}</td>
-              <td data-title="回传 / 签发">{{ v.costSamples }} / {{ v.issued }}</td>
+              <td data-title="回传 / 签发">
+                {{ v.costSamples }} / {{ v.issued }}
+                <small>{{ v.costCoverage === null ? '—' : pct(v.costCoverage) }}</small>
+              </td>
               <td data-title="计算 / 千次">{{ money(v.computePerThousand) }}</td>
               <td data-title="已回传短信费">
                 {{ money(v.smsMicros === null ? null : v.smsMicros / 1e6) }}

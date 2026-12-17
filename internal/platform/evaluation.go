@@ -58,13 +58,22 @@ func (g rollbackGuard) valid(rollout int) bool {
 }
 
 type results struct {
-	Sample    int `json:"sample"`
-	Reviewed  int `json:"reviewed"`
-	Normal    int `json:"normal"`
-	Completed int `json:"completed"`
-	Issued    int `json:"issued"`
-	Timeout   int `json:"timeout"`
-	Rejected  int `json:"rejected"`
+	Version       int   `json:"version"`
+	First         int64 `json:"first"`
+	Last          int64 `json:"last"`
+	NormalIssued  int   `json:"normalIssued"`
+	NormalTimeout int   `json:"normalTimeout"`
+	Pending       int   `json:"pending"`
+	Alternative   int   `json:"alternative"`
+	AllCompleted  int   `json:"allCompleted"`
+	CostSamples   int   `json:"costSamples"`
+	Sample        int   `json:"sample"`
+	Reviewed      int   `json:"reviewed"`
+	Normal        int   `json:"normal"`
+	Completed     int   `json:"completed"`
+	Issued        int   `json:"issued"`
+	Timeout       int   `json:"timeout"`
+	Rejected      int   `json:"rejected"`
 }
 
 func (g rollbackGuard) trigger(old, now results) string {
@@ -82,27 +91,32 @@ func (g rollbackGuard) trigger(old, now results) string {
 
 // Compare the same session buckets in both versions. Use a common maturity
 // horizon so that still-valid challenges and tickets do not count as failures.
-func (a *App) results(ctx context.Context, id, action string, version, rollout int, cutoff int64) (results, error) {
-	var r results
+func (a *App) results(ctx context.Context, id, action string, version, rollout int, since, cutoff int64) (results, error) {
+	r := results{Version: version}
 	e := a.db.read.QueryRowContext(ctx, `WITH cohort AS (
- SELECT d.id,d.effect,d.review FROM decisions d WHERE site=? AND version=? AND action=? AND at<=? AND at>=?
+ SELECT d.id,d.effect,d.review,d.at FROM decisions d WHERE site=? AND version=? AND action=? AND at<=? AND at>=?
  AND effect!='hard' AND json_extract(features,'$.group')<? ORDER BY at DESC,rowid DESC LIMIT 10000
  ), classified AS (
- SELECT coalesce(nullif(d.review,''),f.verdict,'') label,d.effect,f.completed,f.id AS flow,o.outcome
- FROM cohort d LEFT JOIN flows f ON d.id=f.id LEFT JOIN outcomes o ON o.flow=d.id)
+ SELECT coalesce(nullif(d.review,''),f.verdict,'') label,d.effect,coalesce(f.completed,case when b.result='completed' then b.at end) completed,f.id AS flow,o.outcome,d.at,b.result,c.compute
+ FROM cohort d LEFT JOIN flows f ON d.id=f.id LEFT JOIN outcomes o ON o.flow=d.id LEFT JOIN business_results b ON b.flow=d.id LEFT JOIN business_costs c ON c.flow=d.id)
  SELECT count(*),count(*) FILTER (WHERE label IN ('legitimate','abuse')),
  count(*) FILTER (WHERE label='legitimate'),count(completed) FILTER (WHERE label='legitimate'),
- count(flow),count(*) FILTER (WHERE outcome='timeout'),count(*) FILTER (WHERE effect IN ('deny','step_up')) FROM classified`, id, version, action, cutoff, stamp()-30*86400, rollout).
-		Scan(&r.Sample, &r.Reviewed, &r.Normal, &r.Completed, &r.Issued, &r.Timeout, &r.Rejected)
+ count(flow),count(*) FILTER (WHERE outcome='timeout'),count(*) FILTER (WHERE effect IN ('deny','step_up')) ,coalesce(min(at),0),coalesce(max(at),0),count(flow) FILTER(WHERE label='legitimate'),count(*) FILTER(WHERE label='legitimate' AND outcome='timeout'),
+ count(flow) FILTER(WHERE completed IS NULL AND coalesce(result,'unknown')='unknown'),count(*) FILTER(WHERE result='completed'),count(completed),count(compute)
+ FROM classified`, id, version, action, cutoff, since, rollout).
+		Scan(&r.Sample, &r.Reviewed, &r.Normal, &r.Completed, &r.Issued, &r.Timeout, &r.Rejected, &r.First, &r.Last, &r.NormalIssued, &r.NormalTimeout, &r.Pending, &r.Alternative, &r.AllCompleted, &r.CostSamples)
 	return r, e
 }
 
 type comparison struct {
-	Action  string  `json:"action"`
-	Rollout int     `json:"rollout"`
-	Before  results `json:"before"`
-	After   results `json:"after"`
-	Reason  string  `json:"reason"`
+	Since   int64          `json:"since"`
+	Cutoff  int64          `json:"cutoff"`
+	Guard   *rollbackGuard `json:"guard,omitempty"`
+	Action  string         `json:"action"`
+	Rollout int            `json:"rollout"`
+	Before  results        `json:"before"`
+	After   results        `json:"after"`
+	Reason  string         `json:"reason"`
 }
 
 // A change to another action must not arm a rollback for this action.
@@ -121,15 +135,18 @@ func (a *App) compare(ctx context.Context, s site, action string, previous polic
 	if c.Rollout == 0 {
 		c.Rollout = 100
 	}
-	cutoff := stamp() - int64(2*max(p.TTL, previous.forAction(action).TTL))
+	now := stamp()
+	c.Since = now - 30*86400
+	c.Cutoff = now - int64(2*max(p.TTL, previous.forAction(action).TTL))
 	var e error
-	if c.Before, e = a.results(ctx, s.ID, action, s.Version-1, c.Rollout, cutoff); e != nil {
+	if c.Before, e = a.results(ctx, s.ID, action, s.Version-1, c.Rollout, c.Since, c.Cutoff); e != nil {
 		return c, e
 	}
-	if c.After, e = a.results(ctx, s.ID, action, s.Version, c.Rollout, cutoff); e != nil {
+	if c.After, e = a.results(ctx, s.ID, action, s.Version, c.Rollout, c.Since, c.Cutoff); e != nil {
 		return c, e
 	}
 	if guardedChange(s.Policy, previous, action) {
+		c.Guard = p.Guard
 		c.Reason = p.Guard.trigger(c.Before, c.After)
 	}
 	return c, nil
@@ -139,6 +156,9 @@ func (a *App) evaluation(w http.ResponseWriter, r *http.Request, p principal) (a
 	if !p.can(id) {
 		return nil, denied
 	}
+	return a.matureReport(r, id)
+}
+func (a *App) matureReport(r *http.Request, id string) (any, error) {
 	s, e := loadSite(a.db.read, id)
 	if e != nil {
 		return nil, e
@@ -156,6 +176,9 @@ func (a *App) evaluation(w http.ResponseWriter, r *http.Request, p principal) (a
 	}
 	rows := []comparison{}
 	for _, action := range s.Actions {
+		if selected := r.URL.Query().Get("action"); selected != "" && selected != action {
+			continue
+		}
 		c, err := a.compare(r.Context(), s, action, previous)
 		if err != nil {
 			return nil, err
@@ -165,7 +188,7 @@ func (a *App) evaluation(w http.ResponseWriter, r *http.Request, p principal) (a
 		}
 		rows = append(rows, c)
 	}
-	out := object{"version": s.Version, "items": rows}
+	out := object{"version": s.Version, "window": "mature", "includesHard": false, "limit": 10000, "items": rows}
 	if forecast != "" {
 		predicted, err := jsonValue[object](forecast)
 		if err != nil {

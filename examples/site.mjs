@@ -23,6 +23,14 @@ export function example({ origin, service, site, secret, deliverAlternative }) {
     })
     return { status: response.status, body: await response.json() }
   }
+  // In production persist each event in the business transaction.
+  async function receipt(operation, result) {
+    const data = { operation, event: random(), kind: 'business', result }
+    for (let i = 0; i < 2; i++) {
+      const response = await call('feedback', data).catch(() => null)
+      if (response?.status === 200) return
+    }
+  }
   return createServer(async (req, res) => {
     const send = (status, payload) => {
       res.writeHead(status, {
@@ -44,7 +52,7 @@ export function example({ origin, service, site, secret, deliverAlternative }) {
     button:disabled{opacity:.5}output{color:#147c67}</style></head>
     <body><main><h1>站点接入示例</h1><p>此页面由独立的业务服务器提供。</p>
     <form><div id="pow"></div><button disabled>提交表单</button></form><output aria-live="polite"></output>
-    <form id="other" hidden><label>业务验证口令<input autocomplete="one-time-code" inputmode="numeric" required maxlength="8" pattern="[0-9]{8}"></label><button>验证口令并提交</button></form></main>
+    <form id="other" hidden><label>业务验证口令<input autocomplete="one-time-code" inputmode="numeric" required maxlength="8" pattern="[0-9]{8}"></label><button>验证口令并提交</button><button type="button" id="abandon">放弃本次操作</button></form></main>
     <script src="` +
             service +
             `/sdk/1.4.1/proofgate.js"></script>
@@ -71,6 +79,11 @@ export function example({ origin, service, site, secret, deliverAlternative }) {
          }
        }catch{}
        output.textContent='无法使用替代验证，请联系业务方'
+     }
+     document.querySelector('#abandon').onclick=async()=>{
+       try{if(await businessPost('/alternative/abandon',{})){
+        other.hidden=true;output.textContent='本次操作已放弃';widget.reset()
+       }}catch{output.textContent='请求未完成，请重试'}
      }
      other.onsubmit=async ev=>{
        ev.preventDefault()
@@ -167,8 +180,18 @@ export function example({ origin, service, site, secret, deliverAlternative }) {
         row.started = true
         const code = String(randomInt(100000000)).padStart(8, '0')
         const delivered = await deliverAlternative({ req, operation: row.operation, action, code })
-        if (delivered !== true || sessions.get(session) !== row) return send(403, { success: false })
+        if (delivered !== true || sessions.get(session) !== row) {
+          await receipt(row.operation, 'failed')
+          return send(403, { success: false })
+        }
         row.other = { code, attempts: 0, until: Math.min(row.expires, now + 120000) }
+        return send(200, { success: true })
+      }
+      if (deliverAlternative && req.url === '/alternative/abandon') {
+        const row = sessions.get(cookie)
+        if (!row?.other) return send(403, { success: false })
+        sessions.delete(cookie)
+        await receipt(row.operation, 'abandoned')
         return send(200, { success: true })
       }
       if (deliverAlternative && req.url === '/alternative/submit') {
@@ -182,11 +205,15 @@ export function example({ origin, service, site, secret, deliverAlternative }) {
           typeof input?.code !== 'string' ||
           !/^\d{8}$/.test(input.code) ||
           !timingSafeEqual(Buffer.from(input.code), Buffer.from(challenge.code))
-        )
+        ) {
+          if (challenge && challenge.attempts >= 5) {
+            sessions.delete(cookie)
+            await receipt(row.operation, 'failed')
+          }
           return send(403, { success: false })
-        // Consume the same business operation before executing it. No
-        // ProofGate token or successful PoW event is manufactured.
+        }
         sessions.delete(cookie)
+        await receipt(row.operation, 'completed')
         return send(200, { success: true, method: 'business' })
       }
       if (req.url === '/submit') {
