@@ -24,6 +24,9 @@ type Cell = {
   name: string
   total: number
   solved: number
+  resource: number
+  network: number
+  phases: Record<string, { n: number; p95: number }>
   timeout: number
   unsupported: number
   failed: number
@@ -281,7 +284,8 @@ onMounted(load)
               <tr>
                 <th>{{ dims[dim] }}</th>
                 <th>成功</th>
-                <th>超时</th>
+                <th>计算超时</th>
+                <th>资源 / 网络</th>
                 <th>失败</th>
                 <th>不支持</th>
                 <th>取消</th>
@@ -297,7 +301,8 @@ onMounted(load)
                   <b>{{ deviceNames[v.name] || v.name }}</b>
                 </td>
                 <td data-title="成功">{{ fmt(v.solved) }}</td>
-                <td data-title="超时">{{ v.timeout }}</td>
+                <td data-title="计算超时">{{ v.timeout }}</td>
+                <td data-title="资源 / 网络">{{ v.resource }} / {{ v.network }}</td>
                 <td data-title="失败">{{ v.failed }}</td>
                 <td data-title="不支持">{{ v.unsupported }}</td>
                 <td data-title="取消">{{ v.cancelled }}</td>
@@ -307,6 +312,20 @@ onMounted(load)
                 <td data-title="等待 P95">
                   {{ latency(v.waiting.p95) }}
                   <small>{{ v.waiting.n }} 条</small>
+                  <details v-if="v.phases.issue">
+                    <summary>阶段 P95</summary>
+                    <small
+                      v-for="(label, k) in {
+                        issue: '获取',
+                        wasm: 'WASM 加载',
+                        pause: '暂停',
+                        verify: '验算等待',
+                      }"
+                      :key="k"
+                    >
+                      {{ label }} {{ latency(v.phases[k]?.p95 ?? null) }}
+                    </small>
+                  </details>
                 </td>
               </tr>
             </tbody>

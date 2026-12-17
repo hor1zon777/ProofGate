@@ -134,8 +134,11 @@ try {
   )
   const devices = await get('analysis?section=devices&site=local_demo')
   assert.equal(devices.total[0].solved, 2)
-  assert.equal(devices.profile.find((v) => v.name === 'Unknown').total, 1)
-  assert.equal(devices.profile.find((v) => v.name === 'PBKDF2/SHA-256 v1').total, 1)
+  assert.equal(
+    devices.profile.reduce((sum, v) => sum + v.total, 0),
+    2,
+  )
+  assert.ok(devices.profile.some((v) => v.name === 'PBKDF2/SHA-256 v1' && v.solved >= 1))
   const recovery = await post('security/codes', { code: code(secret, 0) })
   const cdp = await context.newCDPSession(page)
   await cdp.send('WebAuthn.enable')

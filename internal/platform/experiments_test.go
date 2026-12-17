@@ -159,12 +159,12 @@ func TestComputeOutcomesAndWait(t *testing.T) {
 	cookie := owner(t, a)
 	s, e := loadSite(a.db.read, demoID)
 	must(t, e)
-	for _, status := range []string{"timeout", "failed", "unsupported", "cancelled", "solved", "expired", "pending"} {
+	for _, status := range []string{"timeout", "failed", "unsupported", "cancelled", "solved", "expired", "pending", "resource_timeout", "network_timeout"} {
 		raw, e := a.issue(t.Context(), s, demoInput())
 		must(t, e)
 		ch := raw.(altcha.Challenge)
 		p := ch.Parameters
-		b := object{"method": p.Algorithm, "id": p.Data["id"], "proof": p.Data["measurement"], "device": "mobile", "tier": "limited", "outcome": status, "waitMs": 820}
+		b := object{"method": p.Algorithm, "id": p.Data["id"], "proof": p.Data["measurement"], "device": "mobile", "tier": "limited", "outcome": status, "waitMs": 820, "timings": object{"issueMs": 24, "wasmMs": 0, "pausedMs": 110, "verifyMs": 61}}
 		send := func() { parse[object](t, request(a, "POST", "/v1/observations", b, "", nil)) }
 		switch status {
 		case "expired":
@@ -187,7 +187,7 @@ func TestComputeOutcomesAndWait(t *testing.T) {
 	}
 	results := parse[map[string][]deviceGroup](t, request(a, "GET", "/api/analysis?section=devices", nil, "", cookie))
 	d := results["total"][0]
-	if d.Total != 7 || d.Solved != 1 || d.Timeout != 1 || d.Unsupported != 1 || d.Cancelled != 1 || d.Failed != 1 || d.Unreported != 1 || d.Pending != 1 || d.Timing["p95"] != 215.0 || d.Waiting["p95"] != 820.0 {
+	if d.Total != 9 || d.Resource != 1 || d.Network != 1 || d.Phases["issue"]["p95"] != 24.0 || d.Phases["verify"]["p95"] != 61.0 || d.Solved != 1 || d.Timeout != 1 || d.Unsupported != 1 || d.Cancelled != 1 || d.Failed != 1 || d.Unreported != 1 || d.Pending != 1 || d.Timing["p95"] != 215.0 || d.Waiting["p95"] != 820.0 {
 		t.Fatal(d)
 	}
 	if results["profile"][0].Name != "PBKDF2/SHA-256 v1" || results["tier"][0].Name != "limited" {

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { draftPrefix, readDraft, clearDraft, mergeDraft, clone, type Draft } from './drafts'
+import { APIError } from './app'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
 import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
 import OTP from './OTP.vue'
@@ -9,10 +11,18 @@ import Reviews from './Reviews.vue'
 import Evaluation from './Evaluation.vue'
 import GuardEditor from './GuardEditor.vue'
 import Simulation from './Simulation.vue'
+function deferMerge() {
+  window.location.hash = '#dashboard'
+}
 const code = ref('')
 type RecordItem = { actor: string; at: number; policy: string; version: number }
 type BanItem = { id: string; kind: string; subject: string; note: string; until_at: number }
-const selected = computed({ get: () => site.value?.id || '', set: (v) => (app.selected = v) })
+const selected = computed({
+  get: () => site.value?.id || '',
+  set: (v) => {
+    if (leave()) app.selected = v
+  },
+})
 const groups: {
   title: string
   help: string
@@ -186,9 +196,92 @@ const block = ref({ kind: 'ip', value: '', minutes: 60, note: '' })
 const changed = computed(
   () => draft.value && JSON.stringify(draft.value) !== JSON.stringify(site.value?.policy),
 )
-function reset() {
-  if (site.value) draft.value = JSON.parse(JSON.stringify(site.value.policy))
+let prefix = ''
+const base = ref<Draft>(),
+  saved = ref<Draft>(),
+  choices = ref<Record<string, string>>({})
+const savingError = ref(false)
+const merged = computed(() =>
+  saved.value && site.value ? mergeDraft(saved.value, site.value, choices.value) : undefined,
+)
+const incomplete = computed(() => merged.value?.changes.some((c) => c.conflict && !choices.value[c.field]))
+let switching = false
+function save() {
+  if (!base.value || !draft.value || !canEdit.value || switching || saved.value) return
+  try {
+    if (changed.value)
+      sessionStorage.setItem(
+        prefix + base.value.version,
+        JSON.stringify({ ...base.value, mine: draft.value }),
+      )
+    else clearDraft(prefix)
+    savingError.value = false
+  } catch {
+    savingError.value = true
+  }
 }
+function leave() {
+  if (!changed.value || saved.value) return true
+  save()
+  if (savingError.value) return window.confirm('无法写入本机草稿，确认放弃修改并离开？')
+  if (!window.confirm('保留当前标签页中的草稿并离开？取消可返回编辑。')) return false
+  return true
+}
+defineExpose({ leave })
+function unload(e: BeforeUnloadEvent) {
+  if (changed.value) {
+    save()
+    e.preventDefault()
+    e.returnValue = true
+  }
+}
+window.addEventListener('beforeunload', unload)
+onBeforeUnmount(() => window.removeEventListener('beforeunload', unload))
+function reset(restore = false) {
+  const s = site.value
+  if (!s || !app.user) return
+  switching = true
+  prefix = draftPrefix(app.user.id, s.id)
+  base.value = { version: s.version, base: clone(s.policy), mine: clone(s.policy) }
+  draft.value = clone(s.policy)
+  saved.value = undefined
+  choices.value = {}
+  try {
+    if (restore && canEdit.value) {
+      const item = readDraft(prefix)
+      if (item && item.version === s.version && JSON.stringify(item.base) === JSON.stringify(s.policy)) {
+        draft.value = item.mine
+        notify('已恢复本标签页草稿')
+      } else saved.value = item
+    } else clearDraft(prefix)
+    savingError.value = false
+  } catch {
+    savingError.value = true
+  }
+  switching = false
+}
+watch(draft, save, { deep: true, flush: 'sync' })
+function mergeChanges() {
+  if (!merged.value || incomplete.value) return
+  const next = merged.value.policy
+  reset()
+  draft.value = next
+  if (changed.value) open('publish')
+}
+const publishScope = computed(() => {
+  if (!site.value || !draft.value || !['history', 'publish'].includes(modal.value)) return []
+  const p = candidate()
+  return site.value.actions.map((action) => {
+    const v = p.overrides?.[action] ?? p
+    return {
+      action,
+      rollout: v.rollout,
+      algorithm: v.algorithm || 'pbkdf2',
+      version: v.algorithmVersion || 1,
+      work: v.work,
+    }
+  })
+})
 async function load() {
   const id = selected.value
   if (!id) return
@@ -209,7 +302,7 @@ watch(
   selected,
   () => {
     scope.value = ''
-    reset()
+    reset(true)
     void load()
   },
   { immediate: true },
@@ -263,7 +356,9 @@ async function commit() {
       block.value = { kind: 'ip', value: '', minutes: 60, note: '' }
       notify('封禁已生效')
     } else {
-      if (!estimate.value) return
+      if (!estimate.value || saved.value) return
+      if (modal.value === 'history' && changed.value && !confirm('回滚将放弃未发布的草稿，是否继续？'))
+        return
       const policy = candidate()
       await api('sites/' + s.id, { ...s, policy, code: code.value })
       await refreshSites()
@@ -273,7 +368,18 @@ async function commit() {
     modal.value = ''
     await load()
   } catch (e) {
-    error.value = errorText(e)
+    if (e instanceof APIError && e.code === 'stale' && !savingError.value) {
+      save()
+      try {
+        await refreshSites()
+        open('')
+        reset(true)
+        await load()
+        notify('线上策略已更新，请核对版本差异')
+      } catch (err) {
+        error.value = errorText(err)
+      }
+    } else error.value = errorText(e)
   } finally {
     pending.value = false
   }
@@ -308,6 +414,34 @@ function showHistory(record: RecordItem) {
     <a href="#sites" class="btn">站点管理</a>
   </div>
   <div v-else class="stack">
+    <div v-if="savingError" class="notice danger">本机草稿存储不可用，请先保留修改再离开。</div>
+    <Modal v-if="saved && merged" title="合并策略草稿" large @close="deferMerge">
+      <div class="stack">
+        <p>
+          草稿基于 v{{ saved.version }}，线上已更新到 v{{
+            site.version
+          }}。未冲突的修改自动合并，其他字段保留线上值。
+        </p>
+        <p v-if="merged.removed.length" class="notice warn">
+          已删除的动作将忽略 · {{ merged.removed.join('、') }}
+        </p>
+        <div v-for="d in merged.changes" :key="d.field" class="info-block" style="overflow-wrap: anywhere">
+          <b>{{ d.field }}</b>
+          <p>原始 {{ JSON.stringify(d.before) ?? '未设置' }}</p>
+          <p>线上 {{ JSON.stringify(d.live) ?? '未设置' }}</p>
+          <p>草稿 {{ JSON.stringify(d.mine) ?? '未设置' }}</p>
+          <select v-if="d.conflict" :aria-label="d.field + ' 冲突处理'" v-model="choices[d.field]">
+            <option disabled :value="undefined">选择保留版本</option>
+            <option value="live">保留线上</option>
+            <option value="mine">保留草稿</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button class="btn" @click="reset()">放弃旧草稿</button>
+          <button class="btn primary" :disabled="incomplete" @click="mergeChanges">合并并重新模拟</button>
+        </div>
+      </div>
+    </Modal>
     <div class="spread wrap">
       <div class="segment wrap">
         <button :class="{ on: tab === 'rules' }" @click="tab = 'rules'">策略配置</button>
@@ -484,10 +618,10 @@ function showHistory(record: RecordItem) {
       <RuleEditor v-model="rules" :disabled="disabled" />
       <div class="spread wrap save-row" v-if="canEdit">
         <span class="muted small">
-          {{ changed ? '有未保存的修改' : '当前策略已保存' }} · v{{ site.version }}
+          {{ changed ? '草稿未发布' : '当前策略已保存' }} · v{{ site.version }}
         </span>
         <div class="tools">
-          <button class="btn" type="button" :disabled="!changed" @click="reset">
+          <button class="btn" type="button" :disabled="!changed" @click="reset()">
             <Undo2 />
             撤销修改
           </button>
@@ -630,6 +764,12 @@ function showHistory(record: RecordItem) {
             v-if="canEdit && (modal === 'publish' || detail?.version !== site.version)"
             class="info-block"
           >
+            <b>生效范围</b>
+            <p v-for="v in publishScope" :key="v.action">
+              {{ v.action }} · 风险处置 {{ v.rollout }}% · {{ v.algorithm }} v{{ v.version }}（计算量
+              {{ v.work }}）用于该动作的全部新挑战（100%）
+            </p>
+            <p>站点及动作硬性配额始终执行，不受灰度比例影响。</p>
             <b>发布前评估 · 近 7 天全部动作</b>
             <template v-if="estimate">
               <p>

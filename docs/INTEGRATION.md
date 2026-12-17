@@ -136,6 +136,8 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\PROOFGATE_SECRET }
 
 `memoryKiB` 限制算法工作区，范围为 1024–2048 KiB。Argon2id 与 Scrypt v2 需要 2048 KiB，Scrypt v1 至少 1024 KiB。WASM 总线性内存上限另设为 4 MiB，浏览器进程、Web Crypto 和其他运行时内存不在此范围内。超过活跃时间预算时停止求解。`onState` 在 `solved` 时给出 `ms`（累计派生计算）和 `waitMs`（发起挑战至收到票据，包含等待用户、网络、暂停和调度时间，不含业务核销）。浏览器尽力上报，服务端只为已解出的挑战接受成功耗时。低内存提示由触控设备报告的内存不超过 2 GiB 标记，无法区分全部实际机型。客户端信号不参与授权。
 
+v1.9.1 在成功回调的状态更新中额外提供 `timings`，包含 `issueMs`、`wasmMs`（含启动加载与实例化）、`pausedMs`、`verifyMs` 和可选缓存提示 `cached`。这些阶段不涵盖全部调度时间。挑战过期时按照 SDK 的 `refresh` 设置处理。下载超时为 `resource_timeout`，验算请求超时为 `network_timeout`，只有 `compute_timeout` 计入计算超时。获取挑战失败时没有挑战编号，仅通知宿主页面。WASM 新路径包含内容哈希，代理应允许 `/assets/*.wasm`，旧地址仍不缓存。
+
 ### SDK 1.4.1 的交互选项
 
 非固定版本的脚本地址为 `/proofgate.js`。长期部署建议使用控制台生成的固定版本 URL 及其 `integrity` 和 `crossorigin="anonymous"`。在页面里通过 `ProofGate.version` 检查加载的 SDK。固定版本只锁定加载脚本，iframe 内部实现随服务升级。宿主自己保存脚本时设置 `service` 为实际服务的精确来源。

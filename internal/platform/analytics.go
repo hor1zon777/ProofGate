@@ -14,7 +14,19 @@ import (
 
 // One final outcome per challenge. Device fields are coarse observations only.
 // Never include them in a trust decision or store the raw User-Agent string.
-const analyticsSchema = `CREATE TABLE IF NOT EXISTS compute_samples(
+type stageTimings struct {
+	IssueMs  int   `json:"issueMs"`
+	WasmMs   int   `json:"wasmMs"`
+	PausedMs int   `json:"pausedMs"`
+	VerifyMs int   `json:"verifyMs"`
+	Cached   *bool `json:"cached,omitempty"`
+}
+
+const analyticsSchema = `CREATE TABLE IF NOT EXISTS client_timings(
+ flow TEXT PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE,
+ issue_ms INTEGER,wasm_ms INTEGER,paused_ms INTEGER,verify_ms INTEGER,cached INTEGER
+);
+CREATE TABLE IF NOT EXISTS compute_samples(
  flow TEXT PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE,
  algorithm TEXT NOT NULL, profile INTEGER NOT NULL, steps INTEGER NOT NULL, low_power INTEGER NOT NULL,
  tier TEXT, wait_ms INTEGER
@@ -76,11 +88,12 @@ func (a *App) observeClient(w http.ResponseWriter, r *http.Request) (any, error)
 	var b struct {
 		ID, Method, Proof, Device, Outcome, Tier string
 		WaitMs                                   *int
+		Timings                                  *stageTimings
 	}
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
-	if !opRE.MatchString(b.ID) || !slices.Contains([]string{"solved", "unsupported", "timeout", "cancelled", "failed"}, b.Outcome) || !slices.Contains([]string{"desktop", "mobile"}, b.Device) || !hmac.Equal([]byte(a.measurement(b.ID, b.Method)), []byte(b.Proof)) {
+	if !opRE.MatchString(b.ID) || !slices.Contains([]string{"solved", "resource_error", "resource_timeout", "network_timeout", "unsupported", "timeout", "cancelled", "failed"}, b.Outcome) || !slices.Contains([]string{"desktop", "mobile"}, b.Device) || !hmac.Equal([]byte(a.measurement(b.ID, b.Method)), []byte(b.Proof)) {
 		return nil, denied
 	}
 	if b.Tier == "" {
@@ -88,6 +101,13 @@ func (a *App) observeClient(w http.ResponseWriter, r *http.Request) (any, error)
 	}
 	if b.Tier != b.Device && !(b.Tier == "limited" && b.Device == "mobile") || b.WaitMs != nil && (*b.WaitMs < 0 || *b.WaitMs > 3600000) {
 		return nil, invalid("设备分组或等待时间无效")
+	}
+	if m := b.Timings; m != nil {
+		for _, ms := range []int{m.IssueMs, m.WasmMs, m.PausedMs, m.VerifyMs} {
+			if ms < 0 || ms > 3600000 {
+				return nil, invalid("阶段耗时无效")
+			}
+		}
 	}
 	info := describeAgent(r.UserAgent())
 	e := a.db.tx(r.Context(), func(t *sql.Tx) error {
@@ -103,8 +123,16 @@ func (a *App) observeClient(w http.ResponseWriter, r *http.Request) (any, error)
 				return nil
 			}
 		}
-		_, err := t.Exec(`UPDATE compute_samples SET tier=?,wait_ms=? WHERE flow=? AND algorithm=? AND tier IS NULL
+		res, err := t.Exec(`UPDATE compute_samples SET tier=?,wait_ms=? WHERE flow=? AND algorithm=? AND tier IS NULL
     AND EXISTS(SELECT 1 FROM outcomes WHERE flow=? AND device=? AND outcome=?)`, b.Tier, b.WaitMs, b.ID, b.Method, b.ID, b.Device, b.Outcome)
+		if err != nil || b.Timings == nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		m := b.Timings
+		_, err = t.Exec("INSERT INTO client_timings VALUES(?,?,?,?,?,?)", b.ID, m.IssueMs, m.WasmMs, m.PausedMs, m.VerifyMs, m.Cached)
 		return err
 	})
 	return object{"ok": true}, e
@@ -112,6 +140,9 @@ func (a *App) observeClient(w http.ResponseWriter, r *http.Request) (any, error)
 func saveSuccess(tx *sql.Tx, id, method, device string, info agentInfo) error {
 	if info.browser == "" {
 		info = describeAgent("")
+	}
+	if _, err := tx.Exec("DELETE FROM client_timings WHERE flow=?", id); err != nil {
+		return err
 	}
 	if _, err := tx.Exec("UPDATE compute_samples SET wait_ms=NULL,tier=NULL WHERE flow=?", id); err != nil {
 		return err
@@ -148,6 +179,10 @@ func (h histogram) stats() object {
 }
 
 type deviceGroup struct {
+	Resource    int               `json:"resource"`
+	Network     int               `json:"network"`
+	Phases      map[string]object `json:"phases"`
+	phases      map[string]histogram
 	Name        string `json:"name"`
 	Total       int    `json:"total"`
 	Unreported  int    `json:"unreported"`
@@ -164,9 +199,9 @@ type deviceGroup struct {
 
 func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 	rows, e := a.db.read.QueryContext(ctx, `SELECT coalesce(o.device,f.device,'unknown'),coalesce(o.browser,'Unknown'),coalesce(o.platform,'Unknown'),
- coalesce(m.algorithm,o.algorithm,'Unknown'),coalesce(o.outcome,CASE WHEN f.solved IS NOT NULL THEN 'solved' WHEN f.expires<=unixepoch() THEN 'unknown' ELSE 'pending' END),coalesce(f.solve_ms,0),coalesce(m.wait_ms,-1),coalesce(m.tier,o.device,f.device,'unknown'),coalesce(m.profile,0),coalesce(m.low_power,0),count(*)
- FROM (SELECT * FROM flows WHERE `+f.where+`) f LEFT JOIN outcomes o ON o.flow=f.id LEFT JOIN compute_samples m ON m.flow=f.id
- GROUP BY 1,2,3,4,5,6,7,8,9,10`, f.args...)
+ coalesce(m.algorithm,o.algorithm,'Unknown'),coalesce(o.outcome,CASE WHEN f.solved IS NOT NULL THEN 'solved' WHEN f.expires<=unixepoch() THEN 'unknown' ELSE 'pending' END),coalesce(f.solve_ms,0),coalesce(m.wait_ms,-1),coalesce(m.tier,o.device,f.device,'unknown'),coalesce(m.profile,0),coalesce(m.low_power,0),coalesce(t.issue_ms,-1),coalesce(t.wasm_ms,-1),coalesce(t.paused_ms,-1),coalesce(t.verify_ms,-1),count(*)
+ FROM (SELECT * FROM flows WHERE `+f.where+`) f LEFT JOIN outcomes o ON o.flow=f.id LEFT JOIN compute_samples m ON m.flow=f.id LEFT JOIN client_timings t ON t.flow=f.id
+ GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14`, f.args...)
 	if e != nil {
 		return nil, e
 	}
@@ -175,8 +210,8 @@ func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 	for rows.Next() {
 		var device, browser, os, alg, outcome string
 		var tier string
-		var ms, wait, version, power, n int
-		if e = rows.Scan(&device, &browser, &os, &alg, &outcome, &ms, &wait, &tier, &version, &power, &n); e != nil {
+		var ms, wait, version, power, n, issue, wasm, pause, check int
+		if e = rows.Scan(&device, &browser, &os, &alg, &outcome, &ms, &wait, &tier, &version, &power, &issue, &wasm, &pause, &check, &n); e != nil {
 			return nil, e
 		}
 		label, mode := "Unknown", "Unknown"
@@ -192,7 +227,7 @@ func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 		for category, key := range map[string]string{"tier": tier, "profile": label, "power": mode, "device": device, "browser": browser, "platform": os, "algorithm": alg, "total": "all"} {
 			group := sets[category][key]
 			if group == nil {
-				group = &deviceGroup{Name: key, h: histogram{}, wait: histogram{}}
+				group = &deviceGroup{Name: key, h: histogram{}, wait: histogram{}, phases: map[string]histogram{}, Phases: map[string]object{}}
 				sets[category][key] = group
 			}
 			group.Total += n
@@ -200,9 +235,24 @@ func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 			case "solved":
 				group.Solved += n
 				group.h[ms] += n
+				if issue >= 0 {
+					for k, v := range map[string]int{"issue": issue, "wasm": wasm, "pause": pause, "verify": check} {
+						if k == "wasm" && alg == algorithm {
+							continue
+						}
+						if group.phases[k] == nil {
+							group.phases[k] = histogram{}
+						}
+						group.phases[k][v] += n
+					}
+				}
 				if wait >= 0 {
 					group.wait[wait] += n
 				}
+			case "resource_timeout", "resource_error":
+				group.Resource += n
+			case "network_timeout":
+				group.Network += n
 			case "cancelled":
 				group.Cancelled += n
 			case "unsupported":
@@ -224,6 +274,9 @@ func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 		for _, g := range set {
 			g.Timing = g.h.stats()
 			g.Waiting = g.wait.stats()
+			for k, h := range g.phases {
+				g.Phases[k] = h.stats()
+			}
 			list = append(list, g)
 		}
 		sort.Slice(list, func(i, j int) bool {

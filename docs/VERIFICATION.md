@@ -41,6 +41,12 @@ go test -race -count=1 ./...
 
 在至少有 12 GiB 可用临时空间时，设置 `POW_LARGE_BACKUP=1` 并执行 `go test -run TestLargeBackup -count=1 -timeout 15m ./internal/platform`。常规测试默认跳过大文件测试。实测跨过原 2 GiB 限制，未测试 64 GiB 满容量。
 
+## v1.9.1 交付检查
+
+浏览器覆盖跨有效期恢复、资源加载超时、阶段数据回传、切站恢复、编辑冲突和重新模拟。使用 `$env:POW_BATCHES='5'` 后运行 `node tests/performance.mjs webkit`，以 `node tests/aggregate.mjs <输出目录>` 合并脱敏逐次样本。缓存命中以浏览器资源计时的零传输量推断，不支持时留空。
+
+从已提交的干净目录运行 `.\scripts\release.ps1`。脚本从 `web/version.ts` 读取版本，使用 clang / lld 跑竞态检测，用上一版程序和解包后的 Windows 程序做旧库升级与恢复。可用 `-PreviousBinary` 指定旧程序。配置好 WSL 及 Go 后传入 `-LinuxDistribution`，额外运行 Linux 二进制和 Go 测试。当前机器仅交叉编译 Linux，无 Linux 运行环境和手机真机。
+
 ## v1.9 计算预算与对照实验
 
 [性能报告](PERFORMANCE.md) 记录浏览器、算法档位、计算与等待耗时、服务端核销、样本和待测环境。执行 `go test -count=1 -run 'TestComputeVersions|TestExperimentCostsAndGroups|TestComputeOutcomesAndWait' ./internal/platform` 可验证签名参数、候选和内存上限、六类终态及待处理请求、重复回传、灰度分组、计费口径、权限和小样本保护。浏览器测试通过模拟 WASM 不可用验证键盘替代路径及重放拒绝。真实业务费用、真实正常用户超时率和手机真机数据待接入。

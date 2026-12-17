@@ -3,14 +3,15 @@ import vue from '@vitejs/plugin-vue'
 import { chromium } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { mkdtemp, mkdir, rm, realpath } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { example } from '../examples/site.mjs'
 
+const releaseVersion = readFileSync('web/version.ts', 'utf8').match(/VERSION = '([^']+)'/)[1]
 const folder = resolve('artifacts', 'browser')
 await mkdir(folder, { recursive: true })
 const root = await realpath(folder)
@@ -85,7 +86,7 @@ try {
     if (page.url().startsWith(origin + '/admin')) {
       const badge = page.locator('.version-badge')
       await badge.waitFor({ state: 'visible' })
-      assert.equal(await badge.innerText(), 'v1.9')
+      assert.equal(await badge.innerText(), releaseVersion)
     }
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
@@ -318,12 +319,45 @@ try {
   console.log('PASS new site and cross-origin iframe on a separate Node.js business server')
   await nav('风控策略')
   await page.locator('select[aria-label="选择站点"]').selectOption(id)
-  await page.locator('input[type=number]').first().fill('320')
+  const work = page.locator('input[type=number]').first()
+  await work.fill('310')
+  page.once('dialog', (d) => d.accept())
+  await page.getByLabel('选择站点', { exact: true }).selectOption('local_demo')
+  await page.getByLabel('选择站点', { exact: true }).selectOption(id)
+  assert.equal(await work.inputValue(), '310')
+  // A second editor publishes while this tab still holds a v1 draft.
+  const other = (await (await context.request.get(origin + '/api/sites')).json()).sites.find(
+    (s) => s.id === id,
+  )
+  other.policy.work = 315
+  other.policy.rollout = 10
+  const changed = await context.request.post(origin + '/api/sites/' + id, {
+    headers: { Origin: origin, 'X-Pow-Request': '1' },
+    data: { ...other, code: codes.pop() },
+  })
+  assert.equal(changed.status(), 200)
+  page.once('dialog', (d) => d.accept())
+  await click('刷新数据')
+  await page.getByLabel('work 冲突处理').selectOption('mine')
+  await click('合并并重新模拟')
+  await page
+    .locator('dialog')
+    .getByText(/风险处置 10%.*100%/)
+    .waitFor()
+  await page
+    .locator('dialog')
+    .getByText(/条样本/)
+    .first()
+    .waitFor()
+  await page.locator('dialog .form-actions').getByText('关闭').click()
+  assert.equal(await work.inputValue(), '310')
+  await page.getByLabel('策略生效比例', { exact: false }).fill('100')
+  await work.fill('320')
   await click('发布策略')
   await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
   await text('发布前评估 · 近 7 天全部动作')
   await click('确认发布')
-  await page.getByText(/v2 · 运行中/).waitFor()
+  await page.getByText(/v3 · 运行中/).waitFor()
   await snap('policy')
   await nav('风控策略')
   await click('发布评估')
@@ -366,7 +400,7 @@ try {
   await page.getByText('查看与回滚').first().click()
   await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
   await click('回滚到此版本')
-  await page.getByText(/v3 · 运行中/).waitFor()
+  await page.getByText(/v4 · 运行中/).waitFor()
   await click('封禁名单')
   await click('添加封禁')
   await page.locator('dialog input').first().fill('192.0.2.10')
@@ -375,8 +409,8 @@ try {
   await click('策略配置')
   await page.getByLabel('策略范围', { exact: true }).selectOption('')
   for (const [method, ver] of [
-    ['argon2id', 4],
-    ['scrypt', 5],
+    ['argon2id', 5],
+    ['scrypt', 6],
   ]) {
     await page.getByLabel('计算算法', { exact: true }).selectOption(method)
     await page.getByLabel('算法版本', { exact: true }).selectOption('2')
@@ -392,6 +426,27 @@ try {
     await guest.goto(host)
     const frame = guest.frameLocator('iframe')
     const fbutton = frame.getByRole('button')
+    if (method === 'argon2id') {
+      await fbutton.evaluate((el) => {
+        const doc = el.ownerDocument
+        Object.defineProperty(doc, 'hidden', { value: true, configurable: true })
+      })
+      await fbutton.click()
+      await frame.getByText('已暂停').waitFor()
+      await fbutton.evaluate((el) => {
+        const doc = el.ownerDocument,
+          win = doc.defaultView
+        const real = win.Date.now
+        win.Date.now = () => real() + 400000
+        delete doc.hidden
+        doc.dispatchEvent(new Event('visibilitychange'))
+        win.Date.now = real
+      })
+      await frame.getByText('验证已过期').waitFor()
+    }
+    const observed = guest.waitForRequest(
+      (r) => r.url().endsWith('/v1/observations') && r.postDataJSON().outcome === 'solved',
+    )
     const started = guest.waitForResponse((r) => r.url().endsWith('/captcha/challenge'))
     // Simulate the page-visibility transition before the challenge reaches its worker.
     await fbutton.evaluate((el) =>
@@ -410,9 +465,31 @@ try {
     })
     await guest.getByText('提交表单').click()
     await guest.getByText('服务端复验通过').waitFor()
+    const phases = (await observed).postDataJSON().timings
+    assert.ok(phases.pausedMs >= 0 && phases.wasmMs >= 0 && phases.verifyMs >= 0 && phases.issueMs >= 0)
     await guest.close()
   }
   console.log('PASS Argon2id and Scrypt browser WASM, pause/resume and Go verification')
+  const wasmAsset = await context.request.get(origin + '/pow-kdf.wasm')
+  assert.equal(wasmAsset.headers()['cache-control'], 'no-store')
+  const digest = createHash('sha256')
+    .update(await wasmAsset.body())
+    .digest('hex')
+    .slice(0, 24)
+  const hashed = await context.request.get(origin + '/assets/pow-kdf-' + digest + '.wasm')
+  assert.match(hashed.headers()['cache-control'], /immutable/)
+  assert.deepEqual(await hashed.body(), await wasmAsset.body())
+  const slow = await context.newPage()
+  await slow.route(/pow-kdf-.*wasm$/, async (route) => {
+    await new Promise((done) => setTimeout(done, 8500))
+    await route.abort().catch(() => {})
+  })
+  await slow.goto(host)
+  const timeout = slow.waitForRequest((r) => r.url().endsWith('/v1/observations'), { timeout: 12000 })
+  await slow.frameLocator('iframe').getByRole('button').click()
+  assert.equal((await timeout).postDataJSON().outcome, 'resource_timeout')
+  await slow.close()
+  console.log('PASS drafts, conflict merge, expiry, phase timings and resource timeout')
   const alternate = await context.newPage()
   alternate.setDefaultTimeout(9000)
   await alternate.addInitScript(() => Object.defineProperty(window, 'WebAssembly', { value: undefined }))

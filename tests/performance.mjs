@@ -14,15 +14,18 @@ const work = Number(process.env.POW_WORK || 450)
 assert(Number.isInteger(work) && work >= 100 && work <= 2500)
 const samples = Number(process.env.POW_SAMPLES || 20)
 assert(Number.isInteger(samples) && samples >= 1 && samples <= 20)
-const folder = resolve('artifacts', 'performance')
+const folder = resolve('artifacts', 'performance', Date.now() + '-' + randomBytes(4).toString('hex'))
 await mkdir(folder, { recursive: true })
 const root = await realpath(folder)
+console.log('Results:', root)
 const targets = process.argv.slice(2)
 for (const target of targets.length ? targets : ['chromium']) {
   const [engine, mode = 'desktop'] = target.split(':')
   assert(['chrome', 'msedge', 'firefox', 'webkit', 'chromium'].includes(engine))
   assert(['desktop', 'touch', 'limited', 'power'].includes(mode))
-  await measure(engine, mode)
+  const batches = Number(process.env.POW_BATCHES || 1)
+  assert(Number.isInteger(batches) && batches > 0 && batches <= 20)
+  for (let i = 0; i < batches; i++) await measure(engine, mode, i)
 }
 function totp(enrollment, offset = 0) {
   const bits = [...enrollment]
@@ -41,7 +44,7 @@ function percentiles(samples) {
   const p = (q) => values[Math.ceil(values.length * q) - 1] ?? null
   return { n: values.length, p50: p(0.5), p95: p(0.95) }
 }
-async function measure(engine, mode) {
+async function measure(engine, mode, batch) {
   const temp = await mkdtemp(join(root, 'test-'))
   async function port() {
     const tcp = createServer()
@@ -146,7 +149,7 @@ async function measure(engine, mode) {
                 const finish = (result) => {
                   clearTimeout(timer)
                   test.destroy()
-                  resolve(result)
+                  resolve({ ...details, ...result })
                 }
                 const test = window.ProofGate.render('#pow', {
                   site,
@@ -160,11 +163,13 @@ async function measure(engine, mode) {
                     const c = await resp.json()
                     if (!resp.ok || Number(c.parameters.data.steps) !== expectedSteps)
                       throw Error('Unexpected challenge profile')
+                    details.steps = Number(c.parameters.data.steps)
                     return c
                   },
                   mode: 'auto',
                   onState(state) {
-                    if (state.phase === 'solved') details = { compute: state.ms, wait: state.waitMs }
+                    if (state.phase === 'solved')
+                      Object.assign(details, { compute: state.ms, wait: state.waitMs, ...state.timings })
                     if (state.phase === 'error') finish({ outcome: state.code || 'failed' })
                   },
                   async onSuccess(token) {
@@ -202,6 +207,7 @@ async function measure(engine, mode) {
           work,
           steps: Math.ceil(work / ({ pbkdf2: 1, argon2id: 4, scrypt: 8 }[algorithm] * algorithmVersion)),
           samples,
+          runs,
           counts: {},
           active: percentiles(ok.map((r) => r.compute)),
           waiting: percentiles(ok.map((r) => r.wait)),
@@ -221,7 +227,10 @@ async function measure(engine, mode) {
     }
     result.end = new Date().toISOString()
     await writeFile(
-      join(root, engine + '-' + mode + '-regular' + (work === 450 ? '' : '-' + work) + '.json'),
+      join(
+        root,
+        engine + '-' + mode + '-batch' + batch + '-regular' + (work === 450 ? '' : '-' + work) + '.json',
+      ),
       JSON.stringify(result, null, 2) + '\n',
     )
     assert(

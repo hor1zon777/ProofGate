@@ -1,4 +1,5 @@
 import type { Challenge } from './protocol'
+declare const __KDF_URL__: string
 type Params = Challenge['parameters']
 const unhex = (s: string) => Uint8Array.from(s.match(/../g) || [], (v) => parseInt(v, 16))
 const hex = (a: Uint8Array) => Array.from(a, (v) => v.toString(16).padStart(2, '0')).join('')
@@ -27,9 +28,13 @@ async function makeKdf(p: Params) {
       )
     }
   }
-  const response = await fetch('/pow-kdf.wasm', { credentials: 'omit' })
+  const response = await fetch(__KDF_URL__, { credentials: 'omit' })
   if (!response.ok) throw new Error('WASM')
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
+  const bytes = await response.arrayBuffer()
+  const { instance } = await WebAssembly.instantiate(bytes)
+  const entry = performance.getEntriesByType('resource').find((v) => v.name === response.url) as
+    PerformanceResourceTiming | undefined
+  self.postMessage({ loaded: true, cached: entry ? entry.transferSize === 0 : undefined })
   const wasm = instance.exports as unknown as Kdf
   const offset = wasm.io_ptr()
   const input = new Uint8Array(wasm.memory.buffer, offset, 128)
@@ -47,10 +52,12 @@ self.onmessage = async ({
 }: {
   data: { params: Params; counter: number; duty: number; remaining: number; max: number }
 }) => {
+  let loading = data.params.algorithm !== 'PBKDF2/SHA-256'
   try {
     const p = data.params,
       prefix = unhex(p.keyPrefix)
     const derive = await makeKdf(p)
+    loading = false
     const duty = Math.max(0.3, Math.min(1, data.duty / 100))
     let active = 0,
       slice = 0
@@ -82,7 +89,9 @@ self.onmessage = async ({
         err instanceof DOMException ||
         err instanceof WebAssembly.CompileError
           ? 'unsupported'
-          : 'failed',
+          : loading
+            ? 'resource'
+            : 'failed',
     })
   }
 }

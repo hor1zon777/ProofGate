@@ -70,7 +70,7 @@
 
 ## 复现
 
-在 Windows PowerShell 中运行。Chrome 和 Edge 需要本机已安装，Firefox 和 WebKit 使用 Playwright 测试版本。普通档汇总保存在 `artifacts/performance/*-regular.json`，不保存凭据和票据。
+在 Windows PowerShell 中运行。Chrome 和 Edge 需要本机已安装，Firefox 和 WebKit 使用 Playwright 测试版本。v1.9.1 起每次运行的汇总与脱敏逐次记录保存在 `artifacts/performance/<批次目录>/*-regular.json`，不保存凭据和票据。
 
 ```powershell
 npm ci

@@ -48,6 +48,7 @@ export interface Update {
   algorithm?: string
   ms?: number
   waitMs?: number
+  timings?: { issueMs: number; wasmMs: number; pausedMs: number; verifyMs: number; cached?: boolean }
   message?: string
   code?: string
   id?: string

@@ -37,6 +37,7 @@ import UsersView from './Users.vue'
 import Backups from './Backups.vue'
 
 const Protection = defineAsyncComponent(() => import('./Protection.vue'))
+const editor = ref<InstanceType<typeof PolicyView>>()
 const Security = defineAsyncComponent(() => import('./Security.vue'))
 const Monitor = defineAsyncComponent(() => import('./Monitor.vue'))
 const Analysis = defineAsyncComponent(() => import('./Analysis.vue'))
@@ -76,6 +77,10 @@ const menus = computed(() => {
 })
 const current = computed(() => menus.value.find((n) => n.id === route.value) || menus.value[0])
 function go() {
+  if (current.value?.id === 'policy' && location.hash !== '#policy' && editor.value?.leave() === false) {
+    history.replaceState(null, '', '#policy')
+    return
+  }
   const next = new URLSearchParams(location.hash.slice(1)).get('invite')
   if (next) {
     history.replaceState(null, '', location.pathname)
@@ -121,6 +126,7 @@ onBeforeUnmount(() => {
   clearInterval(poll)
 })
 async function reload() {
+  if (editor.value?.leave() === false) return
   reloading.value = true
   try {
     await refreshSites()
@@ -271,7 +277,7 @@ async function savePassword() {
         <Analysis v-else-if="current.id === 'analysis'" />
         <Alerts v-else-if="current.id === 'alerts'" />
         <Sites v-else-if="current.id === 'sites'" />
-        <PolicyView v-else-if="current.id === 'policy'" />
+        <PolicyView ref="editor" v-else-if="current.id === 'policy'" />
         <Logs
           v-else-if="current.id === 'events' || current.id === 'audit'"
           :key="current.id"

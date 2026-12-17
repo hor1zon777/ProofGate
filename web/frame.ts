@@ -1,4 +1,4 @@
-import type { Challenge, Phase, Solution } from './protocol'
+import type { Challenge, Phase, Solution, Update } from './protocol'
 import './frame.css'
 
 const params = new URLSearchParams(location.search)
@@ -83,6 +83,7 @@ function show(
     code?: string
     ms?: number
     waitMs?: number
+    timings?: Update['timings']
     id?: string
     algorithm?: string
   } = {},
@@ -100,6 +101,26 @@ function show(
 }
 const mobile = matchMedia('(pointer:coarse)').matches
 let requestedAt = 0
+let timings: NonNullable<Update['timings']> = { issueMs: 0, wasmMs: 0, pausedMs: 0, verifyMs: 0 }
+let pausedAt: number | undefined, loadingAt: number | undefined, checkingAt: number | undefined
+let expiry: number | undefined
+function finishStage(stage: 'wasmMs' | 'pausedMs' | 'verifyMs') {
+  const at = stage === 'wasmMs' ? loadingAt : stage === 'pausedMs' ? pausedAt : checkingAt
+  if (at !== undefined)
+    timings[stage] = Math.min(3600000, timings[stage] + Math.round(performance.now() - at))
+  if (stage === 'wasmMs') loadingAt = undefined
+  else if (stage === 'pausedMs') pausedAt = undefined
+  else checkingAt = undefined
+}
+function expire() {
+  stop()
+  show('expired')
+}
+function expired(c: Challenge) {
+  if (c.parameters.expiresAt * 1000 > Date.now()) return false
+  expire()
+  return true
+}
 const tier = mobile
   ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? Infinity) <= 2
     ? 'limited'
@@ -118,9 +139,20 @@ let job:
   | undefined
 let measuring: Challenge | undefined
 function recordOutcome(
-  outcome: 'timeout' | 'unsupported' | 'failed' | 'cancelled' | 'solved',
+  outcome:
+    | 'resource_timeout'
+    | 'resource_error'
+    | 'network_timeout'
+    | 'timeout'
+    | 'unsupported'
+    | 'failed'
+    | 'cancelled'
+    | 'solved',
   waitMs = Math.round(performance.now() - requestedAt),
 ) {
+  finishStage('wasmMs')
+  finishStage('pausedMs')
+  finishStage('verifyMs')
   const p = measuring?.parameters
   measuring = undefined
   if (!p?.data.measurement) return
@@ -135,12 +167,15 @@ function recordOutcome(
       proof: p.data.measurement,
       device: mobile ? 'mobile' : 'desktop',
       outcome,
+      timings,
       tier,
       waitMs: Math.min(3600000, waitMs),
     }),
   }).catch(() => {})
 }
 function stop() {
+  clearTimeout(expiry)
+  pausedAt = loadingAt = checkingAt = undefined
   measuring = undefined
   pending = undefined
   job = undefined
@@ -153,11 +188,13 @@ function stop() {
 }
 function error(message: string, code = '') {
   recordOutcome(
-    code === 'compute_timeout'
-      ? 'timeout'
-      : /当前环境|启动计算|当前浏览器/.test(message)
-        ? 'unsupported'
-        : 'failed',
+    code === 'resource_timeout' || code === 'resource_error' || code === 'network_timeout'
+      ? code
+      : code === 'compute_timeout'
+        ? 'timeout'
+        : /当前环境|启动计算|当前浏览器/.test(message)
+          ? 'unsupported'
+          : 'failed',
   )
   if (en)
     message =
@@ -179,16 +216,20 @@ function begin() {
     return
   }
   requestedAt = performance.now()
+  timings = { issueMs: 0, wasmMs: 0, pausedMs: 0, verifyMs: 0 }
   show('issuing')
-  timer = window.setTimeout(() => error('获取超时，请重试'), 13000)
+  timer = window.setTimeout(() => error('获取超时，请重试', 'network_timeout'), 13000)
   send('request')
 }
 async function submit(challenge: Challenge, solution: Solution, seq: number) {
+  if (seq !== generation || expired(challenge)) return
+  clearTimeout(expiry)
   clearTimeout(timer)
   worker?.terminate()
+  checkingAt = performance.now()
   show('solving', { ms: solution.time })
   request = new AbortController()
-  timer = window.setTimeout(() => error('服务超时，请重试'), 10000)
+  timer = window.setTimeout(() => error('服务超时，请重试', 'network_timeout'), 10000)
   try {
     const resp = await fetch('/v1/solutions', {
       method: 'POST',
@@ -210,7 +251,7 @@ async function submit(challenge: Challenge, solution: Solution, seq: number) {
     clearTimeout(timer)
     const waitMs = Math.round(performance.now() - requestedAt)
     recordOutcome('solved', waitMs)
-    show('solved', { ms: solution.time, waitMs }, body.token)
+    show('solved', { ms: solution.time, waitMs, timings }, body.token)
     timer = window.setTimeout(
       () => {
         stop()
@@ -273,7 +314,17 @@ function run(c: Challenge) {
     error('挑战与站点不匹配')
     return
   }
+  if (expired(c)) return
   clearTimeout(timer)
+  if (!measuring) {
+    timings.issueMs = Math.round(performance.now() - requestedAt)
+    expiry = window.setTimeout(
+      () => {
+        if (!document.hidden) expire()
+      },
+      p.expiresAt * 1000 - Date.now(),
+    )
+  }
   measuring = c
   if (p.algorithm !== 'PBKDF2/SHA-256' && typeof WebAssembly === 'undefined') {
     error('当前环境不支持 WASM', 'unsupported')
@@ -282,13 +333,6 @@ function run(c: Challenge) {
   if (params.get('mode') === 'managed' && p.data.interaction === 'click' && phase !== 'confirm') {
     pending = c
     show('confirm', { id: p.data.id, algorithm: p.algorithm })
-    timer = window.setTimeout(
-      () => {
-        stop()
-        show('expired')
-      },
-      Math.max(0, p.expiresAt * 1000 - Date.now()),
-    )
     return
   }
   pending = undefined
@@ -308,8 +352,9 @@ function run(c: Challenge) {
 }
 function resume() {
   const current = job
-  if (!current) return
+  if (!current || expired(current.challenge)) return
   if (document.hidden) {
+    pausedAt ??= performance.now()
     show('paused')
     return
   }
@@ -319,14 +364,37 @@ function resume() {
   }
   const c = current.challenge,
     p = c.parameters
+  finishStage('pausedMs')
   current.active = 0
   show('working', { id: p.data.id, algorithm: p.algorithm })
   const seq = ++generation
+  if (p.algorithm !== 'PBKDF2/SHA-256') loadingAt = performance.now()
+  const watchdog = () => {
+    clearTimeout(timer)
+    timer = window.setTimeout(
+      () => {
+        if (seq !== generation || expired(c)) return
+        if (loadingAt !== undefined) error('计算资源加载超时', 'resource_timeout')
+        else error('计算线程无响应', 'worker_stalled')
+      },
+      loadingAt !== undefined ? 8000 : 5000 + ((current.limit - current.elapsed) * 100) / current.duty,
+    )
+  }
   try {
     worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = ({ data }) => {
-      if (seq !== generation) return
+      if (seq !== generation || expired(c)) return
+      if (data.loaded) {
+        finishStage('wasmMs')
+        timings.cached = data.cached
+        watchdog()
+        return
+      }
       if (data.error) {
+        if (data.error === 'resource') {
+          error('计算资源加载失败', 'resource_error')
+          return
+        }
         if (data.error === 'timeout') error('计算超时，请重试', 'compute_timeout')
         else if (data.error === 'unsupported') error('当前环境无法完成验证', 'unsupported')
         else error('计算未完成', 'failed')
@@ -348,10 +416,7 @@ function resume() {
     worker.onerror = () => {
       if (seq === generation) error('当前浏览器无法计算')
     }
-    timer = window.setTimeout(
-      () => error('计算超时，请重试', 'compute_timeout'),
-      5000 + ((current.limit - current.elapsed) * 100) / current.duty,
-    )
+    watchdog()
     worker.postMessage({
       params: p,
       counter: current.counter,
@@ -369,11 +434,17 @@ function cancel() {
   show('cancelled')
 }
 function visibility() {
+  if (pending && !document.hidden) {
+    expired(pending)
+    return
+  }
   if (!job) return
   if (document.hidden && phase === 'working') {
     generation++
     worker?.terminate()
     clearTimeout(timer)
+    finishStage('wasmMs')
+    pausedAt = performance.now()
     job.elapsed += job.active
     show('paused')
   } else if (!document.hidden && phase === 'paused') resume()
