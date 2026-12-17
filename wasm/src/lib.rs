@@ -24,8 +24,9 @@ pub extern "C" fn derive(method: u32, nonce_len: usize, salt_len: usize, counter
         let pw = &password[..nonce_len + 4];
         let salt = &salt[..salt_len];
         let ok = match method {
-            1 => {
-                let Ok(params) = argon2::Params::new(2048, 1, 1, Some(32)) else {
+            1 | 3 => {
+                let rounds = if method == 3 { 2 } else { 1 };
+                let Ok(params) = argon2::Params::new(2048, rounds, 1, Some(32)) else {
                     return 0;
                 };
                 let argon = argon2::Argon2::new(
@@ -35,8 +36,9 @@ pub extern "C" fn derive(method: u32, nonce_len: usize, salt_len: usize, counter
                 );
                 argon.hash_password_into(pw, salt, output).is_ok()
             }
-            2 => {
-                let Ok(params) = scrypt::Params::new(10, 8, 1, 32) else {
+            2 | 4 => {
+                let log_n = if method == 4 { 11 } else { 10 };
+                let Ok(params) = scrypt::Params::new(log_n, 8, 1, 32) else {
                     return 0;
                 };
                 scrypt::scrypt(pw, salt, &params, output).is_ok()

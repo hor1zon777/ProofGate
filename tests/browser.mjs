@@ -85,7 +85,7 @@ try {
     if (page.url().startsWith(origin + '/admin')) {
       const badge = page.locator('.version-badge')
       await badge.waitFor({ state: 'visible' })
-      assert.equal(await badge.innerText(), 'v1.8')
+      assert.equal(await badge.innerText(), 'v1.9')
     }
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
@@ -258,7 +258,17 @@ try {
   await page.locator('article').filter({ hasText: '业务接入示例' }).getByText('接入指南').click()
   assert.ok((await page.locator('.guide pre').first().textContent()).includes(host))
   assert.ok((await page.locator('.guide pre').first().textContent()).includes('contact'))
-  local = example({ origin: host, service: origin, site: id, secret })
+  let alternativeCode = ''
+  local = example({
+    origin: host,
+    service: origin,
+    site: id,
+    secret,
+    deliverAlternative: async ({ code }) => {
+      alternativeCode = code
+      return true
+    },
+  })
   local.listen(sitePort, '127.0.0.1')
   await once(local, 'listening')
   const customer = await context.newPage()
@@ -369,6 +379,8 @@ try {
     ['scrypt', 5],
   ]) {
     await page.getByLabel('计算算法', { exact: true }).selectOption(method)
+    await page.getByLabel('算法版本', { exact: true }).selectOption('2')
+    await page.getByLabel('移动端低功耗模式').check()
     await click('发布策略')
     await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
     await text('发布前评估 · 近 7 天全部动作')
@@ -388,6 +400,9 @@ try {
     await fbutton.click()
     const params = (await (await started).json()).parameters
     assert.equal(params.algorithm, method.toUpperCase())
+    assert.equal(params.data.profile, '2')
+    assert.equal(params.data.duty, '40')
+    assert.equal(params.data.memoryKiB, '2048')
     await frame.getByText('已暂停').waitFor()
     await fbutton.evaluate((el) => {
       delete el.ownerDocument.hidden
@@ -398,6 +413,33 @@ try {
     await guest.close()
   }
   console.log('PASS Argon2id and Scrypt browser WASM, pause/resume and Go verification')
+  const alternate = await context.newPage()
+  alternate.setDefaultTimeout(9000)
+  await alternate.addInitScript(() => Object.defineProperty(window, 'WebAssembly', { value: undefined }))
+  await alternate.goto(host)
+  const failed = alternate.waitForRequest((r) => r.url().endsWith('/v1/observations'))
+  await alternate.frameLocator('iframe').getByRole('button').click()
+  assert.equal((await failed).postDataJSON().outcome, 'unsupported')
+  await alternate.getByRole('button', { name: '使用其他验证方式' }).press('Enter')
+  const field = alternate.getByLabel('业务验证口令')
+  await field.waitFor()
+  await field.fill(alternativeCode)
+  await field.press('Enter')
+  await alternate.getByText('业务端独立核验通过').waitFor()
+  const replay = await alternate.evaluate(
+    async (code) =>
+      (
+        await fetch('/alternative/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        })
+      ).status,
+    alternativeCode,
+  )
+  assert.equal(replay, 403)
+  await alternate.close()
+  console.log('PASS unsupported WASM, keyboard alternative and replay rejection')
   await nav('验证日志')
   await page.locator('tbody tr').first().waitFor()
   await snap('logs')
@@ -424,6 +466,19 @@ try {
   await text('SCRYPT')
   await text('ARGON2ID')
   await snap('analysis')
+  await page.getByLabel('设备维度').selectOption('profile')
+  await text('SCRYPT v2')
+  await click('对照与成本')
+  await text('风控对照实验')
+  await text('业务成本')
+  await snap('experiments')
+  await mobile()
+  await snap('experiments-mobile')
+  await desktop()
+  await page.getByLabel('对照方式').selectOption('rollout')
+  await text('业务成本')
+  await click('设备与计算')
+  await text('SCRYPT v2')
   await mobile()
   await snap('analysis-mobile')
   await desktop()

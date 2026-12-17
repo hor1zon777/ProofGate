@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "pow_kdf"
-version = "1.3.0"
+version = "1.9.0"
 dependencies = [
  "argon2",
  "scrypt",

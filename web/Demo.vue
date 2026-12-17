@@ -143,7 +143,7 @@ function update(e: Update) {
       break
     case 'solving':
       stage.value = 3
-      timings.value[1] = e.ms || ms
+      timings.value[1] = e.ms ?? ms
       log('PoW', '计算完成  ·  ' + timings.value[1] + ' ms')
       break
     case 'solved':

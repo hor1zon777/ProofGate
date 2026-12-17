@@ -14,7 +14,13 @@ execFileSync(
     '--target-dir',
     'wasm/target',
   ],
-  { stdio: 'inherit' },
+  {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: '-C link-arg=--max-memory=4194304',
+    },
+  },
 )
 copyFileSync('wasm/target/wasm32-unknown-unknown/release/pow_kdf.wasm', 'web/public/pow-kdf.wasm')
 const crates = JSON.parse(
@@ -38,6 +44,14 @@ const notices = crates
   .map((c) => {
     const dir = dirname(c.manifest_path)
     const file = existsSync(join(dir, 'LICENSE-MIT')) ? 'LICENSE-MIT' : 'LICENSE'
-    return c.name + ' ' + c.version + '\n' + readFileSync(join(dir, file), 'utf8').replace(/[ \t\r]+$/gm,'').trim()
+    return (
+      c.name +
+      ' ' +
+      c.version +
+      '\n' +
+      readFileSync(join(dir, file), 'utf8')
+        .replace(/[ \t\r]+$/gm, '')
+        .trim()
+    )
   })
 writeFileSync('scripts/rust-notices.txt', notices.join('\n\n') + '\n')

@@ -186,6 +186,9 @@ func decideAt(p policy, in signals, at int64) riskDecision {
 	return d
 }
 func recordDecision(t *sql.Tx, s site, action, id string, d riskDecision) error {
+	if d.Features != nil {
+		d.Features["rollout"] = s.Policy.forAction(action).Rollout
+	}
 	if d.Features == nil {
 		d.Effect = "hard"
 		d.Features = signals{}

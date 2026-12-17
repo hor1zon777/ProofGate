@@ -14,24 +14,28 @@ import (
 const demoID = "local_demo"
 
 type policy struct {
-	Cost         *int              `json:"cost,omitempty"`
-	Guard        *rollbackGuard    `json:"guard,omitempty"`
-	Algorithm    string            `json:"algorithm,omitempty"`
-	MobileBudget int               `json:"mobileBudget,omitempty"`
-	MobileDuty   int               `json:"mobileDuty,omitempty"`
-	Overrides    map[string]policy `json:"overrides,omitempty"`
-	Rules        []rule            `json:"rules,omitempty"`
-	Work         int               `json:"work"`
-	PerIP        int               `json:"perIp"`
-	PerSession   int               `json:"perSession"`
-	PerSubject   int               `json:"perSubject"`
-	PerMinute    int               `json:"perMinute"`
-	PerDay       int               `json:"perDay"`
-	Boost        int               `json:"boost"`
-	StepUp       int               `json:"stepUp"`
-	Rollout      int               `json:"rollout"`
-	TTL          int               `json:"ttl"`
-	Cooldown     int               `json:"cooldown"`
+	AlgorithmVersion int               `json:"algorithmVersion,omitempty"`
+	DesktopBudget    int               `json:"desktopBudget,omitempty"`
+	MemoryKiB        int               `json:"memoryKiB,omitempty"`
+	LowPower         bool              `json:"lowPower,omitempty"`
+	Cost             *int              `json:"cost,omitempty"`
+	Guard            *rollbackGuard    `json:"guard,omitempty"`
+	Algorithm        string            `json:"algorithm,omitempty"`
+	MobileBudget     int               `json:"mobileBudget,omitempty"`
+	MobileDuty       int               `json:"mobileDuty,omitempty"`
+	Overrides        map[string]policy `json:"overrides,omitempty"`
+	Rules            []rule            `json:"rules,omitempty"`
+	Work             int               `json:"work"`
+	PerIP            int               `json:"perIp"`
+	PerSession       int               `json:"perSession"`
+	PerSubject       int               `json:"perSubject"`
+	PerMinute        int               `json:"perMinute"`
+	PerDay           int               `json:"perDay"`
+	Boost            int               `json:"boost"`
+	StepUp           int               `json:"stepUp"`
+	Rollout          int               `json:"rollout"`
+	TTL              int               `json:"ttl"`
+	Cooldown         int               `json:"cooldown"`
 }
 
 func standard() policy {

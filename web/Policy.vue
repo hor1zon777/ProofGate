@@ -46,7 +46,7 @@ const groups: {
         '计算量',
         100,
         2500,
-        '加难时最多翻倍。PBKDF2 直接按此上限出题，Argon2id 除以 4、Scrypt 除以 8 后向上取整。',
+        '加难时最多翻倍。v1 候选上限按算法分别除以 1、4、8，v2 再减半，向上取整。',
       ],
       ['ttl', '有效期（秒）', 30, 300, '挑战和票据分别计时。到期需要重新验证。'],
     ],
@@ -139,10 +139,28 @@ const comparison = computed(() => {
           after: JSON.stringify(y?.[key] ?? '未设置'),
         })
     }
-    for (const k of ['algorithm', 'mobileBudget', 'mobileDuty'] as const) {
+    for (const k of [
+      'algorithm',
+      'algorithmVersion',
+      'desktopBudget',
+      'memoryKiB',
+      'lowPower',
+      'mobileBudget',
+      'mobileDuty',
+    ] as const) {
       if (x?.[k] !== y?.[k])
         rows.push({
-          key: title + { algorithm: '算法', mobileBudget: '移动预算', mobileDuty: '计算占比' }[k],
+          key:
+            title +
+            {
+              algorithm: '算法',
+              algorithmVersion: '算法版本',
+              desktopBudget: '桌面预算',
+              memoryKiB: '工作区上限',
+              lowPower: '低功耗',
+              mobileBudget: '移动预算',
+              mobileDuty: '计算占比',
+            }[k],
           before: String(x?.[k] ?? '默认'),
           after: String(y?.[k] ?? '默认'),
         })
@@ -368,12 +386,25 @@ function showHistory(record: RecordItem) {
               <small>
                 {{
                   rules.algorithm === 'argon2id'
-                    ? '2 MiB，1 轮，单线程'
+                    ? '2 MiB，' + (rules.algorithmVersion || 1) + ' 轮，单线程'
                     : rules.algorithm === 'scrypt'
-                      ? 'N=1024，r=8，p=1'
-                      : '每次候选计算迭代 2,500 次'
+                      ? 'N=' + 1024 * (rules.algorithmVersion || 1) + '，r=8，p=1'
+                      : '每次候选计算迭代 ' + 2500 * (rules.algorithmVersion || 1) + ' 次'
                 }}
               </small>
+            </label>
+            <label class="field" v-if="group === groups[0]">
+              算法版本
+              <select
+                aria-label="算法版本"
+                :value="rules.algorithmVersion || 1"
+                @change="rules.algorithmVersion = Number(($event.target as HTMLSelectElement).value)"
+                :disabled="disabled"
+              >
+                <option value="1">v1 · 兼容档</option>
+                <option value="2">v2 · 单次计算量翻倍</option>
+              </select>
+              <small>v2 同时减少候选数量。算法对整个动作生效，建议先在测试站点评估。</small>
             </label>
             <label v-for="[k, label, min, max, hint] in group.fields" :key="k" class="field">
               {{ scope && override ? label.replace('站点', '动作') : label }}
@@ -399,7 +430,7 @@ function showHistory(record: RecordItem) {
                   max="5000"
                   required
                 />
-                <small>仅累计页面可见时的计算时间。</small>
+                <small>仅累计派生计算耗时，排除调度等待和暂停。</small>
               </label>
               <label class="field">
                 移动端计算占比（%）
@@ -414,6 +445,37 @@ function showHistory(record: RecordItem) {
                 />
                 <small>单线程调度目标，30% 至 100%。</small>
               </label>
+              <label class="field">
+                桌面时限（毫秒）
+                <input
+                  type="number"
+                  :disabled="disabled"
+                  :value="rules.desktopBudget || 5000"
+                  @change="rules.desktopBudget = Number(($event.target as HTMLInputElement).value)"
+                  min="1000"
+                  max="5000"
+                  required
+                />
+                <small>计算超时后停止，不自动降低难度。</small>
+              </label>
+              <label class="field">
+                算法工作区上限（KiB）
+                <input
+                  type="number"
+                  :disabled="disabled"
+                  :value="rules.memoryKiB || 2048"
+                  @change="rules.memoryKiB = Number(($event.target as HTMLInputElement).value)"
+                  min="1024"
+                  max="2048"
+                  required
+                />
+                <small>Argon2id 和 Scrypt v2 需要 2048 KiB。WASM 总线性内存上限 4 MiB。</small>
+              </label>
+              <label class="check-line">
+                <input v-model="rules.lowPower" type="checkbox" :disabled="disabled" />
+                移动端低功耗模式
+              </label>
+              <p class="small">开启后计算占比最多 40%，增加让出次数，可能延长等待。</p>
             </template>
           </div>
         </div>

@@ -1,12 +1,15 @@
 // Node.js 22+ | A separate business server. Secrets stay on this server.
 import { createServer } from 'node:http'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 
 const random = () => randomBytes(24).toString('base64url')
-export function example({ origin, service, site, secret }) {
+// Optional delivery must use the authenticated account's already bound
+// channel, with its own rate limit and authorization on the business server.
+export function example({ origin, service, site, secret, deliverAlternative }) {
   const sessions = new Map()
-  if (!site || !secret) throw new Error('Provide PROOFGATE_SITE and PROOFGATE_SECRET in the server environment')
+  if (!site || !secret)
+    throw new Error('Provide PROOFGATE_SITE and PROOFGATE_SECRET in the server environment')
   if (!/^[a-zA-Z0-9_-]+$/.test(site) || new URL(service).origin !== service)
     throw new Error('Invalid configuration')
   const action = 'contact'
@@ -40,7 +43,8 @@ export function example({ origin, service, site, secret }) {
     button{width:100%;border:0;background:#315af1;color:white;padding:12px;border-radius:7px;margin:16px auto;font:inherit}
     button:disabled{opacity:.5}output{color:#147c67}</style></head>
     <body><main><h1>站点接入示例</h1><p>此页面由独立的业务服务器提供。</p>
-    <form><div id="pow"></div><button disabled>提交表单</button></form><output></output></main>
+    <form><div id="pow"></div><button disabled>提交表单</button></form><output aria-live="polite"></output>
+    <form id="other" hidden><label>业务验证口令<input autocomplete="one-time-code" inputmode="numeric" required maxlength="8" pattern="[0-9]{8}"></label><button>验证口令并提交</button></form></main>
     <script src="` +
             service +
             `/sdk/1.4.1/proofgate.js"></script>
@@ -49,7 +53,37 @@ export function example({ origin, service, site, secret }) {
      const widget=ProofGate.render('#pow',{site:'` +
             site +
             `',challenge:'/captcha/challenge',
+      onAlternative:${deliverAlternative ? 'startOther' : 'undefined'},
       onSuccess(){button.disabled=false},onExpire(){button.disabled=true},onError(message){output.textContent=message}})
+     const other=document.querySelector('#other')
+     async function businessPost(path,data){
+       const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+       return r.ok&&(await r.json()).success===true
+     }
+     async function startOther(){
+       button.disabled=true
+       try{
+         if(await businessPost('/alternative/start',{})){
+           other.hidden=false
+           other.querySelector('input').focus()
+           output.textContent='请输入已绑定渠道收到的一次性口令'
+           return
+         }
+       }catch{}
+       output.textContent='无法使用替代验证，请联系业务方'
+     }
+     other.onsubmit=async ev=>{
+       ev.preventDefault()
+       const input=other.querySelector('input')
+       try{
+         if(await businessPost('/alternative/submit',{code:input.value})){
+           other.hidden=true
+           output.textContent='业务端独立核验通过'
+           return
+         }
+       }catch{}finally{input.value=''}
+       output.textContent='口令无效或已过期'
+     }
      document.querySelector('form').onsubmit=async ev=>{
       ev.preventDefault();button.disabled=true
       try{
@@ -106,9 +140,60 @@ export function example({ origin, service, site, secret }) {
         }
         return send(result.status, result.body)
       }
+      if (deliverAlternative && req.url === '/alternative/start') {
+        // Also works before a user starts PoW. Obtain a normal issuance
+        // decision so that hard quotas, blocks and step-up still apply.
+        const session = cookie && sessions.has(cookie) ? cookie : random()
+        let row = sessions.get(session)
+        if (!row) {
+          if (sessions.size >= 5000) return send(503, { success: false })
+          const operation = random()
+          const decision = await call('challenges', {
+            origin,
+            action,
+            operation,
+            session,
+            remoteIp: req.socket.remoteAddress,
+          })
+          if (decision.status !== 200) return send(403, { success: false })
+          row = { operation, expires: now + 10 * 60 * 1000 }
+          sessions.set(session, row)
+          res.setHeader(
+            'Set-Cookie',
+            'pc_example=' + session + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=600',
+          )
+        }
+        if (row.busy || row.started) return send(409, { success: false })
+        row.started = true
+        const code = String(randomInt(100000000)).padStart(8, '0')
+        const delivered = await deliverAlternative({ req, operation: row.operation, action, code })
+        if (delivered !== true || sessions.get(session) !== row) return send(403, { success: false })
+        row.other = { code, attempts: 0, until: Math.min(row.expires, now + 120000) }
+        return send(200, { success: true })
+      }
+      if (deliverAlternative && req.url === '/alternative/submit') {
+        const row = sessions.get(cookie),
+          challenge = row?.other
+        if (
+          !challenge ||
+          row.busy ||
+          challenge.until <= now ||
+          challenge.attempts++ >= 5 ||
+          typeof input?.code !== 'string' ||
+          !/^\d{8}$/.test(input.code) ||
+          !timingSafeEqual(Buffer.from(input.code), Buffer.from(challenge.code))
+        )
+          return send(403, { success: false })
+        // Consume the same business operation before executing it. No
+        // ProofGate token or successful PoW event is manufactured.
+        sessions.delete(cookie)
+        return send(200, { success: true, method: 'business' })
+      }
       if (req.url === '/submit') {
         const row = sessions.get(cookie)
-        if (!row || typeof input.token !== 'string') return send(403, { success: false })
+        if (!row || row.busy || row.started || typeof input.token !== 'string')
+          return send(403, { success: false })
+        row.busy = true
         const { operation } = row
         const { status, body } = await call('siteverify', { origin, action, operation, token: input.token })
         if (
@@ -120,6 +205,8 @@ export function example({ origin, service, site, secret }) {
           body.origin !== origin
         )
           return send(403, { success: false })
+        if (sessions.get(cookie) !== row) return send(403, { success: false })
+        sessions.delete(cookie)
         // A real application still checks authorization, quotas and business idempotency here.
         await call('feedback', { operation, event: random(), kind: 'completed' }).catch(() => {})
         return send(200, { success: true })

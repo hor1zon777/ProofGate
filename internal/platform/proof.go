@@ -77,6 +77,9 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return problem(409, "duplicate_operation", "本次操作已有挑战，请生成新的随机操作标识")
 		}
+		if _, e = t.Exec("INSERT INTO compute_samples(flow,algorithm,profile,steps,low_power) VALUES(?,?,?,?,?)", id, profile.name, policy.algorithmVersion(), profile.steps(d.Work), policy.LowPower); e != nil {
+			return e
+		}
 		return event(t, s, b.Action, id, "issued", d.Rule, d.Level, 0, "")
 	})
 	if err != nil {
@@ -90,6 +93,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		return nil, err
 	}
 	data := a.challengeData(s, b.binding, id)
+	data["steps"] = strconv.Itoa(profile.steps(decision.Work))
 	data["signing"] = strconv.Itoa(signing)
 	policy.budgetData(data)
 	data["measurement"] = a.measurement(id, profile.name)
@@ -162,8 +166,19 @@ func (a *App) solve(ctx context.Context, b proofBody) (any, error) {
 		return nil, e
 	}
 	action := dataString(p.Data, "action")
-	profile := s.Policy.forAction(action).profile()
-	if !profile.matches(p) || b.Solution.Counter >= profile.steps(2500) {
+	cfg := s.Policy.forAction(action)
+	profile := cfg.profile()
+	maxSteps := profile.steps(2500)
+	if _, ok := p.Data["profile"]; ok {
+		steps, err := strconv.Atoi(dataString(p.Data, "steps"))
+		if err != nil || steps < 1 || steps > maxSteps || dataString(p.Data, "profile") != strconv.Itoa(cfg.algorithmVersion()) {
+			return nil, wrongProof
+		}
+		maxSteps = steps
+	} else if cfg.algorithmVersion() != 1 {
+		return nil, wrongProof
+	}
+	if !profile.matches(p) || b.Solution.Counter >= maxSteps {
 		return nil, wrongProof
 	}
 	if !s.Active || s.ID == demoID && !a.Demo || dataString(p.Data, "version") != strconv.Itoa(s.Version) || dataString(p.Data, "revision") != strconv.Itoa(s.KeyRev) {
@@ -269,7 +284,7 @@ func (a *App) verify(ctx context.Context, s site, b verifyBody, demo bool) (any,
 	return object{"success": true, "site": s.ID, "origin": b.Origin, "action": b.Action, "operation": b.Operation, "risk": risk, "id": id}, nil
 }
 func (a *App) feedback(w http.ResponseWriter, r *http.Request) (any, error) {
-	var b struct{ Site, Operation, Event, Kind string }
+	var b feedbackBody
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
@@ -277,12 +292,15 @@ func (a *App) feedback(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	if !opRE.MatchString(b.Operation) || !opRE.MatchString(b.Event) || (b.Kind != "completed" && b.Kind != "abuse" && b.Kind != "legitimate") {
-		return nil, invalid("业务反馈无效")
+	if e = b.validate(); e != nil {
+		return nil, e
 	}
 	e = a.db.tx(r.Context(), func(t *sql.Tx) error {
 		if e := s.current(t); e != nil {
 			return e
+		}
+		if b.Kind == "cost" {
+			return b.cost(t)
 		}
 		var id, action, risk string
 		var ver int

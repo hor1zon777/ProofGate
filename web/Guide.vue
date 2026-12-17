@@ -33,7 +33,7 @@ Content-Type: application/json
   },
   {
     title: '在网页中嵌入组件',
-    text: '将容器放入业务表单。通过后，表单会自动带上名为 proofgate-token 的隐藏字段。可将 mode 改为 auto，在组件加载后自动开始计算。',
+    text: '将容器放入业务表单。通过后，表单会自动带上名为 proofgate-token 的隐藏字段。可将 mode 改为 auto，在组件加载后自动开始计算。通过 onAlternative 提供键盘可用的其他验证入口，由业务服务器独立核验。环境不支持时不能直接放行。',
     code:
       '<div id="pow"></div>\n<script src="' +
       props.origin +
@@ -81,11 +81,7 @@ async function copy(i: number) {
   <div class="guide stack">
     <div class="spread wrap">
       <h2>网页 SDK {{ app.sdk?.version || '1.4.1' }}</h2>
-      <a
-        :href="origin + (app.sdk?.path || '/sdk/1.4.1/proofgate.js')"
-        class="link"
-        download="proofgate.js"
-      >
+      <a :href="origin + (app.sdk?.path || '/sdk/1.4.1/proofgate.js')" class="link" download="proofgate.js">
         下载固定版本
       </a>
     </div>

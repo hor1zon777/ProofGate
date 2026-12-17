@@ -21,6 +21,8 @@ func BenchmarkVerification(b *testing.B) {
 	if e != nil {
 		b.Fatal(e)
 	}
+	regular := 20
+	s.Policy.Cost = &regular
 	s.Policy.PerIP = 100000
 	s.Policy.PerMinute = 100000
 	if _, e = a.db.write.Exec("UPDATE sites SET policy=?", asJSON(s.Policy)); e != nil {

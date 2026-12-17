@@ -27,6 +27,10 @@ export interface Policy {
   cost?: number
   guard?: { minimum: number; completionDrop: number; timeoutRise: number }
   algorithm?: 'pbkdf2' | 'argon2id' | 'scrypt'
+  algorithmVersion?: number
+  desktopBudget?: number
+  memoryKiB?: number
+  lowPower?: boolean
   mobileBudget?: number
   mobileDuty?: number
   overrides?: Record<string, Policy>

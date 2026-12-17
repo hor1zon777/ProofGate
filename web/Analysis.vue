@@ -2,8 +2,23 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ChartNoAxesColumn, LoaderCircle, ArrowRight, Info, SlidersHorizontal } from '@lucide/vue'
 import { api, app, owner, errorText, reasons, siteLabel } from './app'
-const tabs = { business: '业务转化', risk: '风险分布', rules: '规则效果', devices: '设备与计算' }
-const dims = { device: '设备类型', browser: '浏览器', platform: '操作系统', algorithm: '计算算法' }
+import Experiments from './Experiments.vue'
+const tabs = {
+  business: '业务转化',
+  risk: '风险分布',
+  rules: '规则效果',
+  devices: '设备与计算',
+  experiments: '对照与成本',
+}
+const dims = {
+  tier: '移动端分档',
+  profile: '算法版本',
+  power: '调度模式',
+  device: '设备类型',
+  browser: '浏览器',
+  platform: '操作系统',
+  algorithm: '计算算法',
+}
 type Section = keyof typeof tabs
 type Cell = {
   name: string
@@ -15,6 +30,7 @@ type Cell = {
   cancelled: number
   unreported: number
   pending: number
+  waiting: { n: number; p50: number | null; p95: number | null }
   timing: { n: number; p50: number | null; p95: number | null }
 }
 type Group = {
@@ -42,6 +58,9 @@ const effects: Record<string, string> = {
   hard: '硬性限制',
 }
 const deviceNames: Record<string, string> = {
+  limited: '移动端 · 低内存提示',
+  lowPower: '低功耗',
+  regular: '普通',
   unknown: '未知',
   Unknown: '未知',
   mobile: '移动端',
@@ -142,6 +161,11 @@ const active = computed(() =>
 let seq = 0
 async function load() {
   const stamp = ++seq
+  if (tab.value === 'experiments') {
+    error.value = ''
+    loading.value = false
+    return
+  }
   const q = new URLSearchParams({
     section: tab.value,
     site: app.selected,
@@ -212,7 +236,14 @@ onMounted(load)
         <ArrowRight />
       </a>
     </div>
-    <div class="notice danger" v-if="error">
+    <Experiments
+      v-if="tab === 'experiments'"
+      :site="app.selected"
+      :action="action"
+      :version="String(version || '')"
+      :hours="hours"
+    />
+    <div v-else-if="error" class="notice danger">
       {{ error }}
       <button @click="load" class="link">重试</button>
     </div>
@@ -255,8 +286,9 @@ onMounted(load)
                 <th>不支持</th>
                 <th>取消</th>
                 <th>到期无结果</th>
-                <th>P50</th>
-                <th>P95</th>
+                <th>计算 P50</th>
+                <th>计算 P95</th>
+                <th>等待 P95</th>
               </tr>
             </thead>
             <tbody>
@@ -270,8 +302,12 @@ onMounted(load)
                 <td data-title="不支持">{{ v.unsupported }}</td>
                 <td data-title="取消">{{ v.cancelled }}</td>
                 <td data-title="到期无结果">{{ v.unreported }}</td>
-                <td data-title="P50">{{ latency(v.timing.p50) }}</td>
-                <td data-title="P95">{{ latency(v.timing.p95) }}</td>
+                <td data-title="计算 P50">{{ latency(v.timing.p50) }}</td>
+                <td data-title="计算 P95">{{ latency(v.timing.p95) }}</td>
+                <td data-title="等待 P95">
+                  {{ latency(v.waiting.p95) }}
+                  <small>{{ v.waiting.n }} 条</small>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -367,7 +403,7 @@ onMounted(load)
       </div>
       <div class="notice" v-if="tab === 'devices'">
         <Info />
-        只保留浏览器、系统和设备大类。失败与取消来自组件上报，未上报的请求单独统计。耗时不作为身份判断依据。
+        计算耗时统计成功样本的活跃计算时间。等待时间从发起挑战到收到票据，含网络、调度和暂停，仅统计成功回传。旧版计算耗时含调度等待。移动端低内存提示来自浏览器，无法判断真实机型，不参与身份判断。
       </div>
       <div class="notice" v-else-if="tab !== 'business'">
         <Info />

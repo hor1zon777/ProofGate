@@ -70,6 +70,7 @@ const labels: Record<string, string> = {
   subject: '业务对象使用率 %',
   score: '综合风险分',
   group: '灰度分组',
+  rollout: '生效比例 %',
   abuse: '确认滥用',
   recent: '近期异常',
 }

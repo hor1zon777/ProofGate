@@ -78,7 +78,14 @@ const send = (kind: string, extra: object = {}) =>
   parent.postMessage({ channel: 'pc/1', kind, ...extra }, target)
 function show(
   next: Phase,
-  details: { message?: string; code?: string; ms?: number; id?: string; algorithm?: string } = {},
+  details: {
+    message?: string
+    code?: string
+    ms?: number
+    waitMs?: number
+    id?: string
+    algorithm?: string
+  } = {},
   token?: string,
 ) {
   phase = next
@@ -92,11 +99,28 @@ function show(
   if (target && parent !== window) send('state', { update: { phase, ...details }, token })
 }
 const mobile = matchMedia('(pointer:coarse)').matches
+let requestedAt = 0
+const tier = mobile
+  ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? Infinity) <= 2
+    ? 'limited'
+    : 'mobile'
+  : 'desktop'
 let job:
-  | { challenge: Challenge; elapsed: number; counter: number; started: number; limit: number; duty: number }
+  | {
+      challenge: Challenge
+      elapsed: number
+      counter: number
+      active: number
+      limit: number
+      duty: number
+      max: number
+    }
   | undefined
 let measuring: Challenge | undefined
-function recordOutcome(outcome: 'timeout' | 'unsupported' | 'failed' | 'cancelled') {
+function recordOutcome(
+  outcome: 'timeout' | 'unsupported' | 'failed' | 'cancelled' | 'solved',
+  waitMs = Math.round(performance.now() - requestedAt),
+) {
   const p = measuring?.parameters
   measuring = undefined
   if (!p?.data.measurement) return
@@ -111,6 +135,8 @@ function recordOutcome(outcome: 'timeout' | 'unsupported' | 'failed' | 'cancelle
       proof: p.data.measurement,
       device: mobile ? 'mobile' : 'desktop',
       outcome,
+      tier,
+      waitMs: Math.min(3600000, waitMs),
     }),
   }).catch(() => {})
 }
@@ -127,7 +153,7 @@ function stop() {
 }
 function error(message: string, code = '') {
   recordOutcome(
-    message.includes('超时')
+    code === 'compute_timeout'
       ? 'timeout'
       : /当前环境|启动计算|当前浏览器/.test(message)
         ? 'unsupported'
@@ -152,6 +178,7 @@ function begin() {
     error('请使用安全连接')
     return
   }
+  requestedAt = performance.now()
   show('issuing')
   timer = window.setTimeout(() => error('获取超时，请重试'), 13000)
   send('request')
@@ -181,8 +208,9 @@ async function submit(challenge: Challenge, solution: Solution, seq: number) {
       return
     }
     clearTimeout(timer)
-    measuring = undefined
-    show('solved', { ms: solution.time }, body.token)
+    const waitMs = Math.round(performance.now() - requestedAt)
+    recordOutcome('solved', waitMs)
+    show('solved', { ms: solution.time, waitMs }, body.token)
     timer = window.setTimeout(
       () => {
         stop()
@@ -197,14 +225,33 @@ async function submit(challenge: Challenge, solution: Solution, seq: number) {
     if (seq === generation) error('网络异常，请重试')
   }
 }
+function stepLimit(p: Challenge['parameters']) {
+  const v = Number(p.data.profile ?? 1)
+  const max = p.algorithm === 'PBKDF2/SHA-256' ? 2500 : p.algorithm === 'ARGON2ID' ? 625 : 313
+  return Math.ceil(max / v)
+}
 function validProfile(p: Challenge['parameters']) {
+  const version = p.data.profile ?? '1'
+  const budget = Number(p.data.memoryKiB ?? 2048)
+  const steps = Number(p.data.steps ?? stepLimit(p))
+  if (
+    !['1', '2'].includes(version) ||
+    !Number.isInteger(budget) ||
+    budget < 1024 ||
+    budget > 2048 ||
+    !Number.isInteger(steps) ||
+    steps < 1 ||
+    steps > stepLimit(p)
+  )
+    return false
+  const v = Number(version)
   switch (p.algorithm) {
     case 'PBKDF2/SHA-256':
-      return p.cost === 2500 && !p.memoryCost && !p.parallelism
+      return p.cost === 2500 * v && !p.memoryCost && !p.parallelism
     case 'ARGON2ID':
-      return p.cost === 1 && p.memoryCost === 2048 && p.parallelism === 1
+      return p.cost === v && p.memoryCost === 2048 && p.parallelism === 1 && budget >= 2048
     case 'SCRYPT':
-      return p.cost === 1024 && p.memoryCost === 8 && p.parallelism === 1
+      return p.cost === 1024 * v && p.memoryCost === 8 && p.parallelism === 1 && budget >= 1024 * v
     default:
       return false
   }
@@ -227,6 +274,11 @@ function run(c: Challenge) {
     return
   }
   clearTimeout(timer)
+  measuring = c
+  if (p.algorithm !== 'PBKDF2/SHA-256' && typeof WebAssembly === 'undefined') {
+    error('当前环境不支持 WASM', 'unsupported')
+    return
+  }
   if (params.get('mode') === 'managed' && p.data.interaction === 'click' && phase !== 'confirm') {
     pending = c
     show('confirm', { id: p.data.id, algorithm: p.algorithm })
@@ -240,15 +292,17 @@ function run(c: Challenge) {
     return
   }
   pending = undefined
-  measuring = c
   const limit = Math.max(1000, Math.min(5000, Number(p.data.mobileMs) || 4000))
   job = {
     challenge: c,
     counter: 0,
     elapsed: 0,
-    started: 0,
-    limit: mobile ? limit : 5000,
-    duty: mobile ? Number(p.data.duty) || 70 : 100,
+    active: 0,
+    max: Number(p.data.steps ?? stepLimit(p)),
+    limit: mobile ? limit : Math.max(1000, Math.min(5000, Number(p.data.desktopMs) || 5000)),
+    duty: mobile
+      ? Math.max(30, Math.min(p.data.lowPower === 'true' ? 40 : 100, Number(p.data.duty) || 70))
+      : 100,
   }
   resume()
 }
@@ -260,12 +314,12 @@ function resume() {
     return
   }
   if (current.elapsed >= current.limit) {
-    error('计算超时，请重试')
+    error('计算超时，请重试', 'compute_timeout')
     return
   }
   const c = current.challenge,
     p = c.parameters
-  current.started = performance.now()
+  current.active = 0
   show('working', { id: p.data.id, algorithm: p.algorithm })
   const seq = ++generation
   try {
@@ -273,26 +327,38 @@ function resume() {
     worker.onmessage = ({ data }) => {
       if (seq !== generation) return
       if (data.error) {
-        error('当前环境无法完成验证')
+        if (data.error === 'timeout') error('计算超时，请重试', 'compute_timeout')
+        else if (data.error === 'unsupported') error('当前环境无法完成验证', 'unsupported')
+        else error('计算未完成', 'failed')
         return
       }
       if (typeof data.progress === 'number') {
+        current.active = data.active
         current.counter = data.progress
         return
       }
-      const elapsed = performance.now() - current.started + current.elapsed
+      const elapsed = data.active + current.elapsed
       if (elapsed > current.limit) {
-        error('计算超时，请重试')
+        error('计算超时，请重试', 'compute_timeout')
         return
       }
       job = undefined
-      void submit(c, { ...data, time: Math.round(elapsed) }, seq)
+      void submit(c, { counter: data.counter, derivedKey: data.derivedKey, time: Math.round(elapsed) }, seq)
     }
     worker.onerror = () => {
       if (seq === generation) error('当前浏览器无法计算')
     }
-    timer = window.setTimeout(() => error('计算超时，请重试'), current.limit - current.elapsed)
-    worker.postMessage({ params: p, counter: current.counter, duty: current.duty })
+    timer = window.setTimeout(
+      () => error('计算超时，请重试', 'compute_timeout'),
+      5000 + ((current.limit - current.elapsed) * 100) / current.duty,
+    )
+    worker.postMessage({
+      params: p,
+      counter: current.counter,
+      duty: current.duty,
+      max: current.max,
+      remaining: current.limit - current.elapsed,
+    })
   } catch {
     error('无法启动计算线程')
   }
@@ -308,7 +374,7 @@ function visibility() {
     generation++
     worker?.terminate()
     clearTimeout(timer)
-    job.elapsed += performance.now() - job.started
+    job.elapsed += job.active
     show('paused')
   } else if (!document.hidden && phase === 'paused') resume()
 }

@@ -6,6 +6,11 @@ export type Challenge = {
       origin: string
       action: string
       id: string
+      profile?: string
+      steps?: string
+      desktopMs?: string
+      memoryKiB?: string
+      lowPower?: string
       mobileMs?: string
       duty?: string
       interaction?: 'auto' | 'click'
@@ -42,6 +47,7 @@ export interface Update {
   phase: Phase
   algorithm?: string
   ms?: number
+  waitMs?: number
   message?: string
   code?: string
   id?: string

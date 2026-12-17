@@ -7,13 +7,23 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // One final outcome per challenge. Device fields are coarse observations only.
 // Never include them in a trust decision or store the raw User-Agent string.
-const analyticsSchema = `CREATE TABLE IF NOT EXISTS spent_operations(site TEXT NOT NULL, operation TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(site,operation)) WITHOUT ROWID;
+const analyticsSchema = `CREATE TABLE IF NOT EXISTS compute_samples(
+ flow TEXT PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE,
+ algorithm TEXT NOT NULL, profile INTEGER NOT NULL, steps INTEGER NOT NULL, low_power INTEGER NOT NULL,
+ tier TEXT, wait_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS business_costs(
+ flow TEXT PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE,
+ compute INTEGER NOT NULL,sms INTEGER NOT NULL,other INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS spent_operations(site TEXT NOT NULL, operation TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(site,operation)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS spent_expiry ON spent_operations(expires);
 CREATE TABLE IF NOT EXISTS outcomes(
  flow TEXT PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE,
@@ -63,22 +73,48 @@ func (a *App) observeClient(w http.ResponseWriter, r *http.Request) (any, error)
 	if !a.limiter.allow("measurement:"+clientIP(r), 120, time.Minute) {
 		return nil, limited
 	}
-	var b struct{ ID, Method, Proof, Device, Outcome string }
+	var b struct {
+		ID, Method, Proof, Device, Outcome, Tier string
+		WaitMs                                   *int
+	}
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
-	if !opRE.MatchString(b.ID) || !slices.Contains([]string{"unsupported", "timeout", "cancelled", "failed"}, b.Outcome) || !slices.Contains([]string{"desktop", "mobile"}, b.Device) || !hmac.Equal([]byte(a.measurement(b.ID, b.Method)), []byte(b.Proof)) {
+	if !opRE.MatchString(b.ID) || !slices.Contains([]string{"solved", "unsupported", "timeout", "cancelled", "failed"}, b.Outcome) || !slices.Contains([]string{"desktop", "mobile"}, b.Device) || !hmac.Equal([]byte(a.measurement(b.ID, b.Method)), []byte(b.Proof)) {
 		return nil, denied
 	}
+	if b.Tier == "" {
+		b.Tier = b.Device
+	}
+	if b.Tier != b.Device && !(b.Tier == "limited" && b.Device == "mobile") || b.WaitMs != nil && (*b.WaitMs < 0 || *b.WaitMs > 3600000) {
+		return nil, invalid("设备分组或等待时间无效")
+	}
 	info := describeAgent(r.UserAgent())
-	_, e := a.db.write.ExecContext(r.Context(), `INSERT INTO outcomes(flow,algorithm,device,browser,platform,outcome)
+	e := a.db.tx(r.Context(), func(t *sql.Tx) error {
+		// Client telemetry can only enrich a server-confirmed success.
+		if b.Outcome != "solved" {
+			res, err := t.Exec(`INSERT INTO outcomes(flow,algorithm,device,browser,platform,outcome)
  SELECT id,?,?,?,?,? FROM flows WHERE id=? AND solved IS NULL AND expires>? ON CONFLICT(flow) DO NOTHING`,
-		b.Method, b.Device, info.browser, info.os, b.Outcome, b.ID, stamp())
+				b.Method, b.Device, info.browser, info.os, b.Outcome, b.ID, stamp())
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return nil
+			}
+		}
+		_, err := t.Exec(`UPDATE compute_samples SET tier=?,wait_ms=? WHERE flow=? AND algorithm=? AND tier IS NULL
+    AND EXISTS(SELECT 1 FROM outcomes WHERE flow=? AND device=? AND outcome=?)`, b.Tier, b.WaitMs, b.ID, b.Method, b.ID, b.Device, b.Outcome)
+		return err
+	})
 	return object{"ok": true}, e
 }
 func saveSuccess(tx *sql.Tx, id, method, device string, info agentInfo) error {
 	if info.browser == "" {
 		info = describeAgent("")
+	}
+	if _, err := tx.Exec("UPDATE compute_samples SET wait_ms=NULL,tier=NULL WHERE flow=?", id); err != nil {
+		return err
 	}
 	_, err := tx.Exec(`INSERT INTO outcomes VALUES(?,?,?,?,?,'solved') ON CONFLICT(flow) DO UPDATE SET
  algorithm=excluded.algorithm,device=excluded.device,browser=excluded.browser,platform=excluded.platform,outcome='solved'`, id, method, device, info.browser, info.os)
@@ -122,29 +158,41 @@ type deviceGroup struct {
 	Cancelled   int    `json:"cancelled"`
 	Unsupported int    `json:"unsupported"`
 	Timing      object `json:"timing"`
-	h           histogram
+	Waiting     object `json:"waiting"`
+	h, wait     histogram
 }
 
 func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 	rows, e := a.db.read.QueryContext(ctx, `SELECT coalesce(o.device,f.device,'unknown'),coalesce(o.browser,'Unknown'),coalesce(o.platform,'Unknown'),
- coalesce(o.algorithm,'Unknown'),coalesce(o.outcome,CASE WHEN f.solved IS NOT NULL THEN 'solved' WHEN f.expires<=unixepoch() THEN 'unknown' ELSE 'pending' END),coalesce(f.solve_ms,0),count(*)
- FROM (SELECT * FROM flows WHERE `+f.where+`) f LEFT JOIN outcomes o ON o.flow=f.id
- GROUP BY 1,2,3,4,5,6`, f.args...)
+ coalesce(m.algorithm,o.algorithm,'Unknown'),coalesce(o.outcome,CASE WHEN f.solved IS NOT NULL THEN 'solved' WHEN f.expires<=unixepoch() THEN 'unknown' ELSE 'pending' END),coalesce(f.solve_ms,0),coalesce(m.wait_ms,-1),coalesce(m.tier,o.device,f.device,'unknown'),coalesce(m.profile,0),coalesce(m.low_power,0),count(*)
+ FROM (SELECT * FROM flows WHERE `+f.where+`) f LEFT JOIN outcomes o ON o.flow=f.id LEFT JOIN compute_samples m ON m.flow=f.id
+ GROUP BY 1,2,3,4,5,6,7,8,9,10`, f.args...)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
-	sets := map[string]map[string]*deviceGroup{"device": {}, "browser": {}, "platform": {}, "algorithm": {}, "total": {}}
+	sets := map[string]map[string]*deviceGroup{"device": {}, "browser": {}, "platform": {}, "algorithm": {}, "tier": {}, "profile": {}, "power": {}, "total": {}}
 	for rows.Next() {
 		var device, browser, os, alg, outcome string
-		var ms, n int
-		if e = rows.Scan(&device, &browser, &os, &alg, &outcome, &ms, &n); e != nil {
+		var tier string
+		var ms, wait, version, power, n int
+		if e = rows.Scan(&device, &browser, &os, &alg, &outcome, &ms, &wait, &tier, &version, &power, &n); e != nil {
 			return nil, e
 		}
-		for category, key := range map[string]string{"device": device, "browser": browser, "platform": os, "algorithm": alg, "total": "all"} {
+		label, mode := "Unknown", "Unknown"
+		if version > 0 {
+			label = alg + " v" + strconv.Itoa(version)
+			if device == "desktop" || device == "mobile" {
+				mode = "regular"
+				if power == 1 && device == "mobile" {
+					mode = "lowPower"
+				}
+			}
+		}
+		for category, key := range map[string]string{"tier": tier, "profile": label, "power": mode, "device": device, "browser": browser, "platform": os, "algorithm": alg, "total": "all"} {
 			group := sets[category][key]
 			if group == nil {
-				group = &deviceGroup{Name: key, h: histogram{}}
+				group = &deviceGroup{Name: key, h: histogram{}, wait: histogram{}}
 				sets[category][key] = group
 			}
 			group.Total += n
@@ -152,6 +200,9 @@ func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 			case "solved":
 				group.Solved += n
 				group.h[ms] += n
+				if wait >= 0 {
+					group.wait[wait] += n
+				}
 			case "cancelled":
 				group.Cancelled += n
 			case "unsupported":
@@ -172,6 +223,7 @@ func (a *App) deviceBreakdown(ctx context.Context, f filter) (any, error) {
 		list := []*deviceGroup{}
 		for _, g := range set {
 			g.Timing = g.h.stats()
+			g.Waiting = g.wait.stats()
 			list = append(list, g)
 		}
 		sort.Slice(list, func(i, j int) bool {
@@ -193,6 +245,9 @@ func (a *App) analysis(w http.ResponseWriter, r *http.Request, p principal) (any
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
+	if section == "experiments" {
+		return a.experiments(ctx, r, f)
+	}
 	if section == "devices" {
 		return a.deviceBreakdown(ctx, f)
 	}
