@@ -1,4 +1,16 @@
 FROM alpine:3.23 AS updater
+ARG ALPINE_MIRROR
+RUN set -eu; \
+    if [ -n "${ALPINE_MIRROR:-}" ]; then \
+        mirror="${ALPINE_MIRROR%/}"; \
+        case "$mirror" in \
+            *[!a-zA-Z0-9._:/-]*) echo "Invalid Alpine mirror URL" >&2; exit 1 ;; \
+            https://?*) ;; \
+            *) echo "ALPINE_MIRROR must be an HTTPS repository root" >&2; exit 1 ;; \
+        esac; \
+        branch="v$(cut -d. -f1,2 /etc/alpine-release)"; \
+        printf '%s/%s/main\n%s/%s/community\n' "$mirror" "$branch" "$mirror" "$branch" > /etc/apk/repositories; \
+    fi
 RUN apk add --no-cache bash ca-certificates coreutils curl docker-cli docker-cli-buildx docker-cli-compose flock git su-exec tar \
     && mkdir -p /run/proofgate && chown 10001:10001 /run/proofgate
 COPY scripts/docker-updater.sh /usr/local/bin/docker-updater.sh

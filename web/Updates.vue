@@ -360,10 +360,12 @@ async function save() {
           <div v-if="!status.online && !running" class="setup stack">
             <b>连接 Docker 更新服务</b>
             <p>
-              在 Linux 服务器的 Git 部署目录运行一次以下命令。更新服务需要访问 Docker
-              套接字和源码目录，请仅使用可信仓库。
+              Docker Compose 默认启动更新服务。主服务已运行时，可在 Linux 服务器的 Git 部署目录单独启动
+              updater。它需要访问 Docker 套接字和源码目录，请仅使用可信仓库。
             </p>
-            <code>docker compose --profile updates up -d --build</code>
+            <code>docker compose up -d --build --no-deps updater</code>
+            <p>若 apk 下载超时，可在 .env 中设置 Alpine 镜像源后重新构建。</p>
+            <code>PROOFGATE_ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine</code>
             <p>连接后页面会自动刷新。直接运行的二进制版本不支持容器升级。</p>
           </div>
         </section>

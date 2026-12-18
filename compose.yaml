@@ -33,10 +33,11 @@ services:
       - -demo=${PROOFGATE_DEMO:-auto}
 
   updater:
-    profiles: [updates]
     build:
       context: .
       target: updater
+      args:
+        ALPINE_MIRROR: "${PROOFGATE_ALPINE_MIRROR:-}"
     depends_on: [proofgate]
     restart: unless-stopped
     init: true

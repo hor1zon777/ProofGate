@@ -168,6 +168,8 @@ try {
   await page.locator('.trend canvas').waitFor()
   await nav('自动更新')
   await text('连接 Docker 更新服务')
+  await text('docker compose up -d --build --no-deps updater')
+  await text('PROOFGATE_ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine')
   await text('当前版本')
   await text('最新版本')
   assert.ok((await page.locator('.notes li').count()) > 0)

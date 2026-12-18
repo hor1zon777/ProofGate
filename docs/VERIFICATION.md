@@ -39,6 +39,8 @@ go test -race -count=1 ./...
 
 浏览器测试还覆盖首次添加规则和嵌套条件组后离开页面、恢复草稿，以及客户端时钟快慢各 10 分钟时的验证和暂停过期。用 `go test -count=1 -run 'TestPostSnapshotOperations|TestLedgerAndMatureWindow' ./internal/platform` 检查独立业务完成后的去重期限、重复恢复和失败操作。
 
+安装 Docker Compose 后执行 `node tests/compose.mjs`，用独立的临时环境文件检查默认服务、Docker 套接字挂载和 Alpine 镜像源参数。使用独立版 Compose 时，可用 `COMPOSE_BIN` 指定可执行文件路径。测试不启动容器。
+
 在 Bash 下执行 `bash tests/docker-update.sh`。测试用临时 Git 仓库和模拟 Docker 命令，在升级和程序回滚的备份阶段中断更新进程，检查重启后能否恢复原容器，以及任务编号不符或卷被占用时是否拒绝恢复。
 
 ## 跨版本与容量演练

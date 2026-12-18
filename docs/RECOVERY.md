@@ -3,10 +3,10 @@
 <a id="docker-update"></a>
 ## Docker 自动更新故障处理
 
-先在「系统管理 → 自动更新」关闭并保存[更新计划](../README.md#docker-update)。如果控制台不可用，确认更新服务已结束当前升级后运行 `docker compose --profile updates stop updater`。在部署目录执行 `docker compose --profile updates ps -a` 和 `docker compose --profile updates logs --tail=100 proofgate updater`。
+先在「系统管理 → 自动更新」关闭并保存[更新计划](../README.md#docker-update)。如果控制台不可用，确认更新服务已结束当前升级后运行 `docker compose stop updater`。在部署目录执行 `docker compose ps -a` 和 `docker compose logs --tail=100 proofgate updater`。
 
 - 构建失败时旧容器继续运行。如果停服后复制数据失败，脚本尝试重新启动旧容器。确认服务已恢复，检查磁盘空间、卷名和访问权限后再试。
-- 后台升级和回滚会在停服前写入 `backups/docker-update/stopping`。若更新容器在备份或兼容性检查期间异常退出，重启 `updater` 后会核对源码提交、原容器、镜像和数据卷占用，再启动原容器并检查健康状态。此阶段不会解包未完成的备份。若检查失败，请保留标记并核对部署状态。已安装旧版更新服务的实例，需在没有任务运行时执行 `docker compose --profile updates up -d --build --no-deps updater` 以加载新版启动脚本。
+- 后台升级和回滚会在停服前写入 `backups/docker-update/stopping`。若更新容器在备份或兼容性检查期间异常退出，重启 `updater` 后会核对源码提交、原容器、镜像和数据卷占用，再启动原容器并检查健康状态。此阶段不会解包未完成的备份。若检查失败，请保留标记并核对部署状态。已安装旧版更新服务的实例，需在没有任务运行时执行 `docker compose up -d --build --no-deps updater` 以加载新版启动脚本。
 - 「已回滚到旧版」表示旧镜像已配合停服时的备份重新启动并通过检查。定时更新已关闭。请复查站点、登录和业务核验，排查失败原因后再启用。新版写过的数据保留在 `proofgate-state` 卷内的 `failed-任务编号/`，包含主密钥和数据库，不会自动删除。确认不再需要排查或对账后再按本机数据保留策略清理。
 - `backups/docker-update/pending` 记录升级提交、旧镜像和任务编号。正常升级和回滚完成后会自动清除。切换时更新容器异常退出，可在确认没有其他升级进程后重启 `updater`。它只在 `armed`、`update-events` 卷内的 `hold`、旧镜像和源码提交均匹配时尝试恢复。若已进入恢复阶段（存在 `recovering`），不会重复覆盖数据。
 - 持续显示「升级暂停」或服务不能启动时，请先保留完整数据卷、更新日志和 `backups/docker-update/`。不要直接删除 `hold` 或 `pending`，也不要将旧镜像指向新版写过的数据。检查磁盘空间、卷占用及 `restore-任务编号/` 和 `failed-任务编号/`，必要时按下文用独立卷进行恢复。

@@ -30,7 +30,7 @@ PoW 可以提高批量访问成本，不能证明访问者是真人。登录、�
 
 **启动前请限制安装入口。** 默认监听所有网卡的 8787 端口。未设置安装密码时，首位完成向导的访问者会成为管理员。建议在安全组中仅放行自己的 IP，或先在 Compose 同目录的 `.env` 中设置 `PROOFGATE_SETUP_PASSWORD` 为独立的随机长密码。公网请使用 [HTTPS](#https)，避免泄露密码和验证器密钥。
 
-在服务器上执行以下命令。使用源码压缩包时，解压后进入包含 `compose.yaml` 的目录，从 `docker compose version` 开始执行。
+**默认启动两个服务。** `proofgate` 提供网站，`updater` 负责检查更新与升级。定时升级默认关闭。`updater` 需要读写 Git 工作区并访问宿主机的 Docker 套接字，请只在可信的专用仓库中启动。使用源码压缩包、没有 Docker 套接字或只需网站时，进入包含 `compose.yaml` 的目录，单独运行 `docker compose up -d --build proofgate`。
 
 ```bash
 git clone https://github.com/hor1zon777/ProofGate.git
@@ -44,22 +44,26 @@ curl -fsS http://127.0.0.1:8787/healthz
 
 预期健康检查返回 `{"ok":true}`。打开 `http://服务器公网IP:8787/` 或已配置的 HTTPS 域名，按[首次初始化](#setup)完成设置。
 
-如果 `go mod download` 或 `npm ci` 下载超时，可在本次构建中使用国内镜像。也可以只设置超时步骤对应的变量。
+如果 `apk add`、`go mod download` 或 `npm ci` 下载超时，可在本次构建中使用国内镜像。也可以只设置超时步骤对应的变量。
 
 ```bash
+PROOFGATE_ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine \
 PROOFGATE_GOPROXY=https://goproxy.cn,direct \
 PROOFGATE_NPM_REGISTRY=https://registry.npmmirror.com \
 docker compose up -d --build
 ```
 
-如需长期使用，在 `compose.yaml` 同级的 `.env` 中添加或更新以下两行，保留其他配置。
+如需长期使用，在 `compose.yaml` 同级的 `.env` 中按需添加或更新以下配置，保留其他配置。
 
 ```dotenv
+PROOFGATE_ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine
 PROOFGATE_GOPROXY=https://goproxy.cn,direct
 PROOFGATE_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
-这两个参数分别用于 Go 和前端构建，默认使用各自的官方源。依赖完整性校验保持开启。不要将凭据写入构建参数。
+`PROOFGATE_ALPINE_MIRROR` 仅用于构建 `updater` 时下载 Alpine 软件包。填写 HTTPS 镜像根地址，例如[清华大学开源软件镜像站](https://mirrors.tuna.tsinghua.edu.cn/help/alpine/)的 `https://mirrors.tuna.tsinghua.edu.cn/alpine`，无需附加版本号、`main` 或 `community`。留空沿用基础镜像自带的软件源。更换后需要重新构建更新服务。此设置不影响 Docker 基础镜像拉取或 GitHub 访问。
+
+`PROOFGATE_GOPROXY` 和 `PROOFGATE_NPM_REGISTRY` 分别用于 Go 和前端构建。依赖完整性校验保持开启。不要将凭据写入构建参数。
 
 [Dockerfile](Dockerfile) 在构建阶段编译前端和 Go 程序，运行阶段使用非 root 用户（UID/GID 10001）。宿主机无需安装 Node.js、Go 或 Rust。
 
@@ -100,10 +104,12 @@ PROOFGATE_DEMO=off
 
 适用于 Linux 上按上文完整克隆、在 `main` 分支运行的单实例。请确认 `git remote -v` 指向可信且可匿名访问的 HTTPS 仓库，部署参数放在 `.env`，并备好异机副本。已有的外部更新定时任务请先停用，避免重复执行。
 
-**首次接入**时，在包含此功能的仓库根目录执行以下命令。新安装也可以直接用这条命令替换第 1 步中的启动命令。
+**已有部署**升级到包含本次 Compose 变更的源码后，不再需要 `COMPOSE_PROFILES=updates`。如果网站已在运行且支持后台更新，在没有更新任务执行时运行以下命令即可单独构建并启动更新服务，保留正在运行的网站容器。
 
 ```bash
-docker compose --profile updates up -d --build
+docker compose up -d --build --no-deps updater
+docker compose ps -a
+docker compose logs --tail=40 updater
 ```
 
 **手动检查和一键升级**
@@ -131,9 +137,9 @@ docker compose --profile updates up -d --build
 
 **定时更新**无需配置 crontab。开启开关，选择每天的检查时间（北京时间，默认 04:15），点击「保存计划」并按提示确认。关闭时也需要保存。到点后由独立的 `updater` 服务运行[更新脚本](scripts/docker-update.sh)，无需保持浏览器打开。错过该分钟时跳过本次。请避开备份与恢复任务和业务高峰。计划变更、手动操作及执行结果记入操作审计。
 
-**部署权限**：仅在选择 `updates` 配置时启动更新服务。该容器需要读写仓库目录并访问 `/var/run/docker.sock`，可控制宿主机的 Docker。请严格限制仓库、部署目录与 Docker 访问权限。网站容器没有挂载 Docker 套接字，通过单独的 Unix 套接字协调任务与健康检查。后台不能指定仓库、镜像或命令。
+**请严格限制仓库、部署目录与 Docker 访问权限。** `updater` 默认启动，需要读写仓库目录并访问 `/var/run/docker.sock`，可控制宿主机的 Docker。网站容器没有挂载 Docker 套接字，通过单独的 Unix 套接字协调任务与健康检查。后台不能指定仓库、镜像或命令。
 
-日常查看日志可运行 `docker compose --profile updates logs --tail=100 updater`。需要一并停止、启动或重建两个服务时，请保留 `--profile updates` 参数。若要移除更新服务，先在后台关闭计划并确认没有正在执行的升级，再运行 `docker compose --profile updates rm -s -f updater`。
+日常查看日志可运行 `docker compose logs --tail=100 updater`。若要移除更新服务，先在后台关闭计划并确认没有正在执行的升级，再运行 `docker compose rm -s -f updater`。之后启动网站请显式指定 `proofgate`，否则 `docker compose up` 会再次创建更新服务。
 
 新版镜像构建期间旧服务继续运行。构建成功后会**暂停服务以复制整个数据目录**，再使用原 `.env` 和 `proofgate-state` 卷重建容器。请为备份和回滚解包分别预留一份完整数据目录的空间，另需留足构建缓存和数据库迁移的空间。备份含明文主密钥，保存在 `backups/docker-update/state.tar`，仅保留最近一次，旧镜像标记为 `proofgate:previous`。请限制目录访问并使用加密磁盘。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only the opt-in Compose service runs this loop. Keep checkout ownership and
+# Only the dedicated Compose service runs this loop. Keep checkout ownership and
 # use the socket's group for Docker access, including non-root deployments.
 set -euo pipefail
 if [[ ${1:-} != worker ]]; then
