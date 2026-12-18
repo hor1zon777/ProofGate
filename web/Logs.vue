@@ -20,6 +20,7 @@ const labels: Record<string, string> = {
   'alert.ack': '确认告警',
   'alert.policy': '调整告警阈值',
   'site.brand': '更新组件外观',
+  'account.profile': '更新个人资料',
   'account.activated': '完成账户设置',
   'account.invite': '邀请成员',
   'account.status': '更改账号状态',

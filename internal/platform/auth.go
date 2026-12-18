@@ -139,7 +139,14 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) (any, error) {
 	p, e := a.auth(r)
 	out := object{"sdk": a.sdkDescriptor(), "origin": a.Origin, "demo": a.Demo, "user": nil}
 	if e == nil {
-		out["user"] = p
+		profile, err := a.loadProfile(r.Context(), p.ID)
+		if err != nil {
+			return nil, err
+		}
+		out["user"] = struct {
+			principal
+			userProfile
+		}{p, profile}
 	} else if !errors.Is(e, unauth) {
 		return nil, e
 	}

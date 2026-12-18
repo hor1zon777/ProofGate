@@ -19,6 +19,29 @@ func freshCodes(t *testing.T, a *App, cookie *http.Cookie, secret string) []stri
 	return parse[struct{ Codes []string }](t, request(a, "POST", "/api/security/codes", object{"code": code}, "", cookie)).Codes
 }
 
+func TestAccountProfile(t *testing.T) {
+	a := testApp(t)
+	admin := owner(t, a)
+	profile := userProfile{DisplayName: "林悦", Email: "lin@example.com"}
+	if request(a, "POST", "/api/profile", profile, "", nil).Code != 401 {
+		t.Fatal("unauthenticated profile update allowed")
+	}
+	parse[userProfile](t, request(a, "POST", "/api/profile", profile, "", admin))
+	for _, body := range []object{
+		{"email": "invalid"},
+		{"displayName": strings.Repeat("字", 65)},
+		{"id": "another-account", "email": "test@example.com"},
+	} {
+		if request(a, "POST", "/api/profile", body, "", admin).Code != 400 {
+			t.Fatal("invalid profile accepted")
+		}
+	}
+	session := parse[struct{ User object }](t, request(a, "GET", "/api/session", nil, "", admin))
+	if session.User["name"] != "admin" || session.User["displayName"] != profile.DisplayName || session.User["email"] != profile.Email {
+		t.Fatal("profile did not preserve account identity")
+	}
+}
+
 func TestRecoveryAndSessions(t *testing.T) {
 	a := testApp(t)
 	h, _, e := a.Configure(Deployment{Demo: "auto", Fallback: localOrigin})

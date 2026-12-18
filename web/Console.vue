@@ -21,12 +21,13 @@ import {
   CircleCheck,
   CircleAlert,
   LoaderCircle,
-  LogOut,
   RefreshCw,
   LockKeyhole,
 } from '@lucide/vue'
-import { app, api, loadSession, roleName, owner, toast, warn, errorText, refreshSites } from './app'
+import { app, api, loadSession, owner, toast, warn, errorText, refreshSites } from './app'
 import Auth from './Auth.vue'
+import AccountMenu from './AccountMenu'
+import Profile from './Profile.vue'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
 import Guide from './Guide.vue'
@@ -54,6 +55,7 @@ const loading = ref(true),
   reloading = ref(false),
   failure = ref(''),
   drawer = ref(false),
+  showProfile = ref(false),
   showPassword = ref(false),
   pending = ref(false)
 const password = ref({ old: '', password: '', code: '' }),
@@ -221,16 +223,6 @@ async function savePassword() {
           <KeyRound />
           修改密码
         </button>
-        <div class="profile row">
-          <span class="avatar">{{ app.user.name.slice(0, 1).toUpperCase() }}</span>
-          <div>
-            <b>{{ app.user.name }}</b>
-            <small>{{ roleName[app.user.role] }}</small>
-          </div>
-          <button class="icon-btn flat" title="退出登录" aria-label="退出登录" @click="logout">
-            <LogOut />
-          </button>
-        </div>
       </div>
     </aside>
     <div class="shell">
@@ -273,6 +265,12 @@ async function savePassword() {
           >
             <RefreshCw :class="{ spin: reloading }" />
           </button>
+          <AccountMenu
+            :name="app.user.displayName || app.user.name"
+            :email="app.user.email"
+            @profile="showProfile = true"
+            @logout="logout"
+          />
         </div>
       </header>
       <main class="main" :key="current.id + ':' + app.refresh">
@@ -313,6 +311,7 @@ async function savePassword() {
         </template>
       </main>
     </div>
+    <Profile v-if="showProfile" :user="app.user" @close="showProfile = false" />
     <Modal v-if="showPassword" title="修改密码" :busy="pending" @close="showPassword = false">
       <form class="stack" @submit.prevent="savePassword">
         <label class="field">

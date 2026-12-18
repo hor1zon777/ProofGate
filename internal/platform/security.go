@@ -10,6 +10,7 @@ import (
 )
 
 const securitySchema = `
+CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS session_info(
  digest TEXT PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE,
  id TEXT UNIQUE, started INTEGER, device TEXT, ip TEXT);

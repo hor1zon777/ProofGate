@@ -63,12 +63,15 @@ func (a *App) migrateFields(t *sql.Tx) error {
 		return nil
 	}
 	// Bound memory while rewriting historical records in rowid order.
-	for _, table := range []string{"users", "login_log", "session_info"} {
+	for _, table := range []string{"users", "user_profiles", "login_log", "session_info"} {
 		var cursor int64
 		for {
 			cols := "user_id AS uid,ip,device"
 			if table == "users" {
 				cols = "id AS uid,otp"
+			}
+			if table == "user_profiles" {
+				cols = "user_id AS uid,data"
 			}
 			if table == "session_info" {
 				cols = "(SELECT user_id FROM sessions WHERE digest=session_info.digest) AS uid,ip,device"
@@ -89,6 +92,17 @@ func (a *App) migrateFields(t *sql.Tx) error {
 				uid, ok := item["uid"].(string)
 				if !ok {
 					return errors.New("invalid user reference")
+				}
+				if table == "user_profiles" {
+					box, _ := item["data"].(string)
+					plain, err := a.decryptField("profile/"+uid, box)
+					if err != nil {
+						return err
+					}
+					if err = a.storeProfile(t, uid, plain); err != nil {
+						return err
+					}
+					continue
 				}
 				if table == "users" {
 					box, ok := item["otp"].([]byte)

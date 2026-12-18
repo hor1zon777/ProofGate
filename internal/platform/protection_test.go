@@ -84,6 +84,8 @@ func TestPurposeIsolationAndArchiveVersions(t *testing.T) {
 	}
 	legacy, e := a.createBackup("manual", "original")
 	must(t, e)
+	profile := userProfile{DisplayName: "林悦", Email: "lin@example.com"}
+	parse[userProfile](t, request(a, "POST", "/api/profile", profile, "", admin))
 	s, v, _ := makeTicket(t, a)
 	raw, e := a.issue(t.Context(), s, demoInput())
 	must(t, e)
@@ -130,6 +132,11 @@ func TestPurposeIsolationAndArchiveVersions(t *testing.T) {
 		_, e = a.preview(archive.ID)
 		must(t, e)
 		must(t, a.restore(archive.ID))
+		got, err := a.loadProfile(t.Context(), uid)
+		must(t, err)
+		if got != profile {
+			t.Fatal("current profile was lost after field rotation or restore")
+		}
 		must(t, a.verifyAudit(t.Context()))
 		if version, err := currentKey(a.db.read, "archive"); err != nil || version != 3 {
 			t.Fatal("archive rotation rolled back")

@@ -378,6 +378,7 @@ func (a *App) Handler() http.Handler {
 	admin("POST /api/users/{id}/toggle", a.toggleUser)
 	admin("POST /api/users/{id}/revoke", a.revokeInvite)
 	admin("POST /api/password", a.changePassword)
+	admin("POST /api/profile", a.updateProfile)
 	admin("GET /api/sites", a.sites)
 	admin("POST /api/sites", a.createSite)
 	admin("POST /api/sites/{id}", a.editSite)

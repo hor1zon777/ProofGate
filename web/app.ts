@@ -3,6 +3,8 @@ export type Role = 'owner' | 'operator' | 'reader' | 'key' | 'backup'
 export interface User {
   id: string
   name: string
+  displayName?: string
+  email?: string
   role: Role
   site: string
   grants: string

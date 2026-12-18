@@ -130,6 +130,7 @@ func prepareCandidate(db *database, current string) error {
     INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune');
     DELETE FROM main.users;
     INSERT INTO main.users SELECT * FROM live.users;
+    INSERT INTO main.user_profiles SELECT * FROM live.user_profiles;
     INSERT INTO main.passkeys SELECT * FROM live.passkeys;
     INSERT INTO main.recovery_codes SELECT * FROM live.recovery_codes;
     INSERT INTO main.login_log SELECT * FROM live.login_log;
