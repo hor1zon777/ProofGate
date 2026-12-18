@@ -301,6 +301,7 @@ async function savePassword() {
           在线演示
         </a>
       </div>
+      <VersionBadge class="sidebar-version" />
     </aside>
     <div class="shell" :inert="drawer">
       <header class="topbar spread">
@@ -321,7 +322,6 @@ async function savePassword() {
           </a>
           <ChevronRight />
           <b aria-current="page">{{ current.title }}</b>
-          <VersionBadge />
         </div>
         <div class="row">
           <a

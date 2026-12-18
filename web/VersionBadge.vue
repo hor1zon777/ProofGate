@@ -23,4 +23,20 @@ import { VERSION } from './version'
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.version-badge.sidebar-version {
+  align-self: center;
+  margin-bottom: max(20px, env(safe-area-inset-bottom));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #000;
+  font-size: 12px;
+  font-weight: 500;
+}
+@media (prefers-color-scheme: dark) {
+  .version-badge.sidebar-version {
+    color: #fff;
+  }
+}
 </style>

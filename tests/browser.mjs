@@ -110,8 +110,12 @@ try {
   async function snap(name) {
     if (page.url().startsWith(origin + '/admin')) {
       const badge = page.locator('.version-badge')
-      await badge.waitFor({ state: 'visible' })
-      assert.equal(await badge.innerText(), releaseVersion)
+      await badge.waitFor({ state: 'attached' })
+      assert.equal(await badge.textContent(), releaseVersion)
+      if (await page.locator('.console').count()) {
+        assert.equal(await page.locator('.topbar .version-badge').count(), 0)
+        assert.equal(await page.locator('aside .version-badge').count(), 1)
+      }
     }
     await page.waitForTimeout(200)
     await page.screenshot({ path: join(root, name + '.png'), fullPage: true, animations: 'disabled' })
@@ -168,6 +172,27 @@ try {
   await page.locator('.trend canvas').waitFor()
   await nav('自动更新')
   await text('连接 Docker 更新服务')
+  const sidebarVersion = page.locator('aside .version-badge')
+  async function checkSidebarVersion() {
+    await sidebarVersion.waitFor({ state: 'visible' })
+    const version = await sidebarVersion.evaluate((el) => {
+      const style = getComputedStyle(el)
+      const rect = el.getBoundingClientRect()
+      const sidebar = el.closest('aside').getBoundingClientRect()
+      return {
+        color: style.color,
+        background: style.backgroundColor,
+        border: style.borderTopWidth,
+        bottom: sidebar.bottom - rect.bottom,
+        center: rect.left + rect.width / 2 - (sidebar.left + sidebar.width / 2),
+      }
+    })
+    assert.equal(version.color, 'rgb(0, 0, 0)')
+    assert.equal(version.background, 'rgba(0, 0, 0, 0)')
+    assert.equal(version.border, '0px')
+    assert.ok(version.bottom >= 0 && version.bottom <= 32 && Math.abs(version.center) < 2)
+  }
+  await checkSidebarVersion()
   await text('docker compose up -d --build --no-deps updater')
   await text('PROOFGATE_ALPINE_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/alpine')
   await text('当前版本')
@@ -808,6 +833,8 @@ try {
   const drawerButton = button('展开侧栏')
   await drawerButton.click()
   await page.locator('aside.open').waitFor()
+  await checkSidebarVersion()
+  await snap('sidebar-version-mobile')
   await page.keyboard.press('Escape')
   await page.locator('aside').waitFor({ state: 'hidden' })
   assert.ok(await drawerButton.evaluate((el) => document.activeElement === el))
