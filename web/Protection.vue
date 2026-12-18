@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import { onMounted, ref } from 'vue'
 import { Vault, ShieldCheck, FileDown, Clock3, KeyRound } from '@lucide/vue'
 import { api, response, errorText, notify, time } from './app'
@@ -219,10 +220,9 @@ async function submit() {
             生效时间（本地时间，留空立即生效）
             <input type="datetime-local" v-model="starts" />
           </label>
-          <label v-if="['challenge', 'verify'].includes(purpose)" class="field">
-            旧版本重叠期（分钟）
+          <FormField v-if="['challenge', 'verify'].includes(purpose)" label="旧版本重叠期（分钟）">
             <input required type="number" min="0" max="1440" v-model.number="overlap" />
-          </label>
+          </FormField>
         </template>
         <p class="notice warn">
           无重叠期时，旧版本的未完成挑战或待核销票据会失效。密钥轮换不更改库外主密钥。
@@ -230,10 +230,9 @@ async function submit() {
       </template>
       <template v-if="mode === 'retention'">
         <p class="notice warn">缩短期限后，后台将清理超期数据。请先保存所需副本。</p>
-        <label class="field">
-          输入 retention 以确认
+        <FormField label="输入 retention 以确认">
           <input v-model="confirm" required pattern="retention" autocomplete="off" />
-        </label>
+        </FormField>
       </template>
       <p v-else-if="mode !== 'rotation'">导出文件为 JSON 格式，请仅保存至受控目录。</p>
       <OTP ref="otp" :disabled="busy" v-model="code" />

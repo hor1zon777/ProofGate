@@ -122,8 +122,8 @@ async function copy(i: number) {
   position: relative;
   padding: 19px 20px;
   border-radius: 10px;
-  color: #d5e0ff;
-  background: #15213b;
+  color: #e2e8f0;
+  background: #0f172a;
   font-size: 13px;
   line-height: 1.72;
 }
@@ -137,14 +137,16 @@ async function copy(i: number) {
   font-size: 12px;
   color: white;
   padding: 6px 10px;
-  border-radius: 5px;
-  background: #30405e;
+  border-radius: 7px;
+  border: 1px solid #ffffff26;
+  transition: background-color var(--fast);
+  background: #ffffff12;
 }
 .code-wrap button:hover {
-  background: #436095;
+  background: #ffffff26;
 }
 .code-wrap pre {
-  padding-right: 67px;
+  padding-right: 76px;
 }
 .code-wrap svg {
   width: 14px;

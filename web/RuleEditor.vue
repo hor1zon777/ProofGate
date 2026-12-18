@@ -152,7 +152,7 @@ h2 {
   margin-bottom: 5px;
 }
 .rule-box {
-  background: #f8faff;
+  background: var(--canvas);
   border: 1px solid var(--line);
   padding: 17px;
   min-width: 0;
@@ -162,9 +162,26 @@ h2 {
 }
 .order {
   border-radius: 8px;
-  background: #e2ebff;
+  background: var(--active);
   color: var(--brand);
   padding: 5px 11px;
+}
+details {
+  padding: 4px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border-radius: 12px;
+  color: var(--dim);
+  font-size: 13px;
+}
+details[open] {
+  padding-bottom: 14px;
+}
+details .form-grid {
+  border-top: 1px solid var(--line);
+  padding-block: 14px;
+  margin-top: 4px;
 }
 @media (max-width: 720px) {
   .rule-box {

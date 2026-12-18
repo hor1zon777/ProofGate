@@ -9,6 +9,7 @@ defineProps<{ rows: Entry[]; mini?: boolean }>()
     <Activity />
     <b>还没有验证记录</b>
     <p>调整筛选条件，或在接入页面完成一次验证。</p>
+    <slot name="empty-action" />
   </div>
   <div v-else class="table-wrap event-grid">
     <table>

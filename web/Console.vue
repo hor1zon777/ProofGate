@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import VersionBadge from './VersionBadge.vue'
-import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent, watch } from 'vue'
 import {
   Activity,
   Gauge,
@@ -14,7 +14,8 @@ import {
   KeyRound,
   BookOpen,
   ExternalLink,
-  PanelLeft,
+  Menu,
+  House,
   ChevronRight,
   BellRing,
   X,
@@ -30,6 +31,7 @@ import AccountMenu from './AccountMenu'
 import Profile from './Profile.vue'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
+import PasswordField from './PasswordField.vue'
 import Guide from './Guide.vue'
 import Sites from './Sites.vue'
 import PolicyView from './Policy.vue'
@@ -60,6 +62,20 @@ const loading = ref(true),
   pending = ref(false)
 const password = ref({ old: '', password: '', code: '' }),
   passwordError = ref('')
+const drawerButton = ref<HTMLButtonElement>()
+const closeDrawer = ref<HTMLButtonElement>()
+const narrow = matchMedia('(max-width: 950px)')
+function dismissDrawer() {
+  drawer.value = false
+}
+watch(
+  drawer,
+  (open) => {
+    if (open) closeDrawer.value?.focus()
+    else if (narrow.matches && !showPassword.value) drawerButton.value?.focus()
+  },
+  { flush: 'post' },
+)
 const menus = computed(() => {
   const backup = app.user?.role === 'backup'
   return [
@@ -114,6 +130,7 @@ async function init() {
 onMounted(() => {
   void init()
   window.addEventListener('hashchange', go)
+  narrow.addEventListener('change', dismissDrawer)
 })
 const poll = window.setInterval(async () => {
   if (owner.value && !document.hidden && !['backups', 'alerts'].includes(route.value)) {
@@ -126,6 +143,7 @@ const poll = window.setInterval(async () => {
 }, 15000)
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', go)
+  narrow.removeEventListener('change', dismissDrawer)
   clearInterval(poll)
 })
 async function reload() {
@@ -152,6 +170,7 @@ async function logout() {
   }
 }
 function changePwd() {
+  dismissDrawer()
   password.value = { old: '', password: '', code: '' }
   passwordError.value = ''
   showPassword.value = true
@@ -185,17 +204,25 @@ async function savePassword() {
     <LoaderCircle v-else class="spin" />
   </div>
   <Auth v-else-if="!app.user || invitation" :key="invitation" :token="invitation" @done="loggedIn" />
-  <div v-else class="console">
+  <div v-else class="console" @keydown.esc="dismissDrawer">
     <Transition name="shade">
-      <button v-if="drawer" class="shade" aria-label="关闭侧栏" @click="drawer = false"></button>
+      <button
+        v-if="drawer"
+        class="shade"
+        tabindex="-1"
+        aria-label="关闭侧栏"
+        @click="dismissDrawer"
+      ></button>
     </Transition>
-    <aside :class="{ open: drawer }">
+    <aside id="console-nav" :class="{ open: drawer }" aria-label="控制台导航">
       <div class="side-brand spread">
-        <a class="brand" href="#dashboard">
+        <a class="brand" :href="'#' + menus[0].id" @click="dismissDrawer">
           <img src="/mark.svg" alt="" />
           ProofGate
         </a>
-        <button class="mobile icon-btn flat" @click="drawer = false" aria-label="关闭"><X /></button>
+        <button ref="closeDrawer" class="mobile icon-btn flat" @click="dismissDrawer" aria-label="关闭">
+          <X />
+        </button>
       </div>
       <nav>
         <div v-for="m in menus" :key="m.id">
@@ -204,11 +231,11 @@ async function savePassword() {
             :href="'#' + m.id"
             :aria-current="current.id === m.id ? 'page' : undefined"
             :class="{ selected: current.id === m.id }"
-            @click="drawer = false"
+            @click="dismissDrawer"
           >
             <component :is="m.icon" />
             {{ m.title }}
-            <span v-if="m.id === 'alerts' && app.alertCount" class="pill danger" style="margin-left: auto">
+            <span v-if="m.id === 'alerts' && app.alertCount" class="count-badge">
               {{ app.alertCount }}
             </span>
           </a>
@@ -225,20 +252,25 @@ async function savePassword() {
         </button>
       </div>
     </aside>
-    <div class="shell">
+    <div class="shell" :inert="drawer">
       <header class="topbar spread">
         <div class="crumb row">
           <button
+            ref="drawerButton"
             class="icon-btn flat mobile"
             aria-label="展开侧栏"
+            aria-controls="console-nav"
             :aria-expanded="drawer"
             @click="drawer = true"
           >
-            <PanelLeft />
+            <Menu />
           </button>
-          <span class="console-root">控制台</span>
+          <a class="console-root row" :href="'#' + menus[0].id">
+            <House />
+            控制台
+          </a>
           <ChevronRight />
-          <b>{{ current.title }}</b>
+          <b aria-current="page">{{ current.title }}</b>
           <VersionBadge />
         </div>
         <div class="row">
@@ -251,6 +283,7 @@ async function savePassword() {
             :title="app.alertCount + ' 条未确认告警'"
           >
             <BellRing />
+            <span v-if="app.alertCount" class="count-badge">{{ app.alertCount }}</span>
           </a>
           <span class="secure-session">
             <LockKeyhole />
@@ -314,21 +347,20 @@ async function savePassword() {
     <Profile v-if="showProfile" :user="app.user" @close="showProfile = false" />
     <Modal v-if="showPassword" title="修改密码" :busy="pending" @close="showPassword = false">
       <form class="stack" @submit.prevent="savePassword">
-        <label class="field">
-          当前密码
-          <input v-model="password.old" type="password" autocomplete="current-password" required />
-        </label>
-        <label class="field">
-          新密码
-          <input
-            v-model="password.password"
-            type="password"
-            autocomplete="new-password"
-            placeholder="至少 12 个字符"
-            minlength="12"
-            required
-          />
-        </label>
+        <PasswordField
+          label="当前密码"
+          v-model="password.old"
+          autocomplete="current-password"
+          :disabled="pending"
+        />
+        <PasswordField
+          label="新密码"
+          v-model="password.password"
+          autocomplete="new-password"
+          placeholder="至少 12 个字符"
+          minlength="12"
+          :disabled="pending"
+        />
         <OTP ref="otp" :disabled="pending" v-model="password.code" />
         <p class="small">密码修改后，所有设备需要重新登录。</p>
         <div v-if="passwordError" class="notice danger">{{ passwordError }}</div>
@@ -344,6 +376,7 @@ async function savePassword() {
       <CircleCheck v-if="toast.type === 'good'" />
       <CircleAlert v-else />
       {{ toast.text }}
+      <button type="button" class="icon-btn flat" aria-label="关闭提示" @click="toast = null"><X /></button>
     </div>
   </Transition>
 </template>

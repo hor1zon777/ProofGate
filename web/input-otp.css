@@ -1,8 +1,13 @@
+.otp-row {
+  /* Contain input-otp's extra password-manager space without cutting off the focus ring. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
 .otp-row,
 .otp-group {
   display: flex;
   align-items: center;
-  gap: clamp(5px, 2vw, 10px);
+  gap: clamp(5px, 1.6vw, 8px);
 }
 .otp-group {
   flex: 1;
@@ -13,12 +18,13 @@
   place-items: center;
   flex: 1;
   min-width: 0;
-  height: 50px;
-  border: 1px solid #d8dfeb;
-  border-radius: 9px;
-  background: white;
-  font-size: 22px;
-  font-weight: 600;
+  height: 44px;
+  border: 1px solid var(--edge);
+  border-radius: var(--control-radius);
+  color: var(--text);
+  background: var(--input);
+  font-size: 19px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   transition:
     border-color var(--fast),
@@ -26,18 +32,19 @@
 }
 .otp-slot[data-active='true'] {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px #315af124;
+  box-shadow: var(--focus);
 }
 .otp-separator {
-  width: 12px;
+  width: 10px;
   height: 2px;
   border-radius: 1px;
-  background: var(--soft);
+  background: var(--edge);
 }
 .otp-caret {
-  width: 1px;
-  height: 23px;
-  background: var(--fg);
+  width: 1.5px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--ring);
 }
 @media (prefers-reduced-motion: no-preference) {
   .otp-caret {
@@ -60,7 +67,7 @@
   border-color: var(--bad);
 }
 .otp-invalid .otp-slot[data-active='true'] {
-  box-shadow: 0 0 0 3px #c239471f;
+  box-shadow: 0 0 0 3px rgb(239 68 68 / 12%);
 }
 @media (prefers-reduced-motion: no-preference) {
   .otp-invalid {
@@ -90,7 +97,7 @@
 .otp-success .otp-slot {
   border-color: var(--green);
   color: var(--green);
-  background: #f1fbf7;
+  background: var(--good-bg);
   box-shadow: none;
 }
 .otp-confirmed {

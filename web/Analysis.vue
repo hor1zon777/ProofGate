@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import FilterPopover from './FilterPopover.vue'
+import SectionTabs from './SectionTabs.vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import { ChartNoAxesColumn, LoaderCircle, ArrowRight, Info, SlidersHorizontal } from '@lucide/vue'
+import { ChartNoAxesColumn, LoaderCircle, ArrowRight, Info } from '@lucide/vue'
 import { api, app, owner, errorText, reasons, siteLabel } from './app'
 import Reconciliation from './Reconciliation.vue'
 import Experiments from './Experiments.vue'
@@ -78,11 +80,11 @@ const deviceNames: Record<string, string> = {
   WeChat: '微信',
 }
 const color: Record<string, string> = {
-  allow: '#3d64ed',
-  boost: '#1bb79c',
-  step_up: '#9e77ed',
-  deny: '#e05764',
-  hard: '#e5a144',
+  allow: 'var(--ring)',
+  boost: '#14b8a6',
+  step_up: '#8b5cf6',
+  deny: '#f43f5e',
+  hard: '#f59e0b',
 }
 const tab = ref<Section>('business'),
   dim = ref<keyof typeof dims>('device')
@@ -90,8 +92,7 @@ const hours = ref(24),
   action = ref(''),
   version = ref(''),
   loading = ref(false),
-  error = ref(''),
-  showFilters = ref(false)
+  error = ref('')
 const report = ref<Report>(),
   devices = ref<Devices>()
 const actions = computed(() =>
@@ -221,32 +222,30 @@ onMounted(load)
         <option :value="168">最近 7 天</option>
         <option :value="720">最近 30 天</option>
       </select>
-      <button class="btn" @click="showFilters = !showFilters">
-        <SlidersHorizontal />
-        筛选
-      </button>
+      <FilterPopover :active="!!(action || version)" @reset="reset">
+        <label class="field">
+          业务动作
+          <select v-model="action" aria-label="选择动作">
+            <option value="">所有动作</option>
+            <option v-for="a in actions" :key="a">{{ a }}</option>
+          </select>
+        </label>
+        <label v-if="tab !== 'billing'" class="field">
+          策略版本
+          <input
+            v-model.lazy="version"
+            type="number"
+            aria-label="策略版本"
+            min="1"
+            placeholder="全部版本"
+          />
+        </label>
+      </FilterPopover>
     </div>
   </div>
   <div class="stack">
-    <div v-if="showFilters" class="card pad tools">
-      <select v-model="action" aria-label="选择动作">
-        <option value="">所有动作</option>
-        <option v-for="a in actions" :key="a">{{ a }}</option>
-      </select>
-      <input
-        v-if="tab !== 'billing'"
-        v-model.lazy="version"
-        type="number"
-        min="1"
-        placeholder="策略版本"
-        style="max-width: 140px"
-      />
-      <button class="link" @click="reset">重置</button>
-    </div>
     <div class="spread wrap">
-      <div class="segment wrap">
-        <button v-for="(v, k) in tabs" :key="k" :class="{ on: tab === k }" @click="tab = k">{{ v }}</button>
-      </div>
+      <SectionTabs label="报告类型" v-model="tab" :items="tabs" />
       <a href="#policy" class="link">
         风控策略
         <ArrowRight />
@@ -269,8 +268,8 @@ onMounted(load)
       正在汇总数据
     </div>
     <template v-else>
-      <div class="kpis">
-        <article class="card kpi" v-for="card of summary" :key="card[0]">
+      <div class="card kpis">
+        <article class="kpi" v-for="card of summary" :key="card[0]">
           <span>{{ card[0] }}</span>
           <strong>{{ card[1] }}</strong>
           <small>{{ card[2] }}</small>
@@ -472,11 +471,6 @@ onMounted(load)
   overflow-wrap: anywhere;
 }
 @media (max-width: 530px) {
-  .segment {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
   .risk-area .tools {
     gap: 12px;
   }

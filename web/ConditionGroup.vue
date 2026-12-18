@@ -93,7 +93,7 @@ function addGroup() {
 }
 
 .nested {
-  border-left: 3px solid #aac1ff;
+  border-left: 2px solid var(--blue-edge);
   padding-left: 12px;
   min-width: 0;
 }

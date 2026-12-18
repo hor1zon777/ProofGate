@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import type { Policy } from './app'
 const props = defineProps<{ rules: Policy; disabled: boolean }>()
 function toggleGuard() {
@@ -46,8 +47,7 @@ function toggleGuard() {
       0 表示不检查该项。
     </p>
     <div v-if="rules.guard" class="form-grid">
-      <label class="field">
-        样本下限
+      <FormField label="样本下限">
         <input
           type="number"
           min="5"
@@ -56,9 +56,8 @@ function toggleGuard() {
           required
           :disabled="disabled"
         />
-      </label>
-      <label class="field">
-        正常完成率下降（百分点）
+      </FormField>
+      <FormField label="正常完成率下降（百分点）">
         <input
           type="number"
           min="0"
@@ -67,9 +66,8 @@ function toggleGuard() {
           required
           :disabled="disabled"
         />
-      </label>
-      <label class="field">
-        超时率上升（百分点）
+      </FormField>
+      <FormField label="超时率上升（百分点）">
         <input
           type="number"
           min="0"
@@ -78,7 +76,7 @@ function toggleGuard() {
           required
           :disabled="disabled"
         />
-      </label>
+      </FormField>
     </div>
   </section>
 </template>

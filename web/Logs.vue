@@ -91,12 +91,18 @@ async function load() {
     if (seq === n) loading.value = false
   }
 }
-function page(next: boolean) {
-  if (next) {
+const currentPage = computed(() => cursors.value.length + 1)
+// The API returns cursors, not a total. Only offer direct jumps to known pages.
+const previousPages = computed(() => {
+  const n = currentPage.value
+  return n > 4 ? [1, null, n - 2, n - 1] : Array.from({ length: n - 1 }, (_, i) => i + 1)
+})
+function page(target: number) {
+  if (target > currentPage.value) {
     const last = (props.audit ? records.value : events.value).at(-1)
     if (!last) return
     cursors.value.push(last.id)
-  } else cursors.value.pop()
+  } else cursors.value.length = target - 1
   void load()
 }
 watch(
@@ -194,14 +200,29 @@ function resetFilters() {
       </table>
     </div>
     <div class="table-pages">
-      <span>第 {{ cursors.length + 1 }} 页 · 本页 {{ count }} 项</span>
-      <div class="tools">
-        <button class="btn small" @click="page(false)" :disabled="!cursors.length || loading">
+      <span>本页 {{ count }} 项</span>
+      <div class="pagination" role="group" aria-label="分页">
+        <button
+          aria-label="上一页"
+          title="上一页"
+          @click="page(currentPage - 1)"
+          :disabled="!cursors.length || loading"
+        >
           <ChevronLeft />
-          上一页
         </button>
-        <button class="btn small" :disabled="count < 50 || loading" @click="page(true)">
-          下一页
+        <template v-for="n in previousPages" :key="n ?? 'gap'">
+          <span v-if="n === null" aria-hidden="true">…</span>
+          <button v-else :aria-label="'第 ' + n + ' 页'" :disabled="loading" @click="page(n)">
+            {{ n }}
+          </button>
+        </template>
+        <span aria-current="page" :aria-label="'第 ' + currentPage + ' 页'">{{ currentPage }}</span>
+        <button
+          aria-label="下一页"
+          title="下一页"
+          :disabled="count < 50 || loading"
+          @click="page(currentPage + 1)"
+        >
           <ChevronRight />
         </button>
       </div>

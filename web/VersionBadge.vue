@@ -11,11 +11,12 @@ import { VERSION } from './version'
   display: inline-flex;
   flex: none;
   padding: 3px 8px;
-  border: 1px solid #dce5ff;
+  border: 1px solid var(--blue-edge);
   border-radius: 6px;
   background: var(--active);
   color: var(--brand);
-  font-size: 12px;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: 0;

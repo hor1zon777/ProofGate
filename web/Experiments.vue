@@ -158,9 +158,9 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value, 
 })
 </script>
 <template>
-  <div class="tools">
-    <button class="btn" :class="{ primary: !mature }" @click="mature = false">实时决策</button>
-    <button class="btn" :class="{ primary: mature }" @click="mature = true">过观察期</button>
+  <div class="segment" role="group" aria-label="观察期">
+    <button :aria-pressed="!mature" :class="{ on: !mature }" @click="mature = false">实时决策</button>
+    <button :aria-pressed="mature" :class="{ on: mature }" @click="mature = true">过观察期</button>
   </div>
   <template v-if="mature">
     <p class="notice">使用发布评估的固定 30 天窗口和最新两版，忽略上方周期及版本筛选。可按动作筛选。</p>

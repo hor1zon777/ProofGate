@@ -9,16 +9,20 @@ use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 export type Point = { at: number; issued: number; verified: number; denied: number; solved: number }
 const props = defineProps<{ points: Point[]; hours: number }>()
 const lines = [
-  { key: 'issued', color: '#345df3', label: '挑战签发' },
-  { key: 'verified', color: '#12b697', label: '复验通过' },
-  { key: 'denied', color: '#f09543', label: '请求拒绝' },
+  { key: 'issued', color: '#0a6cff', label: '挑战签发' },
+  { key: 'verified', color: '#14b8a6', label: '复验通过' },
+  { key: 'denied', color: '#f59e0b', label: '请求拒绝' },
 ] as const
 const muted = ref<string[]>([])
 const canvas = ref<HTMLElement>()
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const colorScheme = matchMedia('(prefers-color-scheme: dark)')
 let chart: ECharts | undefined, resize: ResizeObserver
 function draw() {
   if (!chart) return
+  const style = getComputedStyle(canvas.value!)
+  const mutedText = style.getPropertyValue('--gray').trim()
+  const line = style.getPropertyValue('--line').trim()
   const axis = props.points.map((p) => time(p.at, true))
   const displayed = lines.filter((l) => !muted.value.includes(l.key))
   chart.setOption(
@@ -32,11 +36,11 @@ function draw() {
         transitionDuration: reducedMotion.matches ? 0 : 0.12,
         trigger: 'axis',
         confine: true,
-        backgroundColor: '#15213b',
+        backgroundColor: '#0f172a',
         borderWidth: 0,
         textStyle: { color: '#fff', fontSize: 12 },
         padding: [10, 14],
-        axisPointer: { lineStyle: { type: 'dashed', color: '#97a6c3' } },
+        axisPointer: { lineStyle: { type: 'dashed', color: '#94a3b8' } },
         valueFormatter: (n: number) => n + ' 次',
       },
       xAxis: {
@@ -46,7 +50,7 @@ function draw() {
         axisTick: { show: false },
         axisLine: { show: false },
         axisLabel: {
-          color: '#8290a8',
+          color: mutedText,
           fontSize: 11,
           margin: 14,
           hideOverlap: true,
@@ -66,11 +70,11 @@ function draw() {
         minInterval: 1,
         splitNumber: 4,
         axisLabel: {
-          color: '#8290a8',
+          color: mutedText,
           fontSize: 11,
           formatter: (v: number) => (v >= 1000 ? v / 1000 + 'k' : String(v)),
         },
-        splitLine: { lineStyle: { color: '#e7ebf3', type: 'dashed' } },
+        splitLine: { lineStyle: { color: line, type: 'dashed' } },
       },
       series: displayed.map((s) => ({
         id: s.key,
@@ -87,8 +91,8 @@ function draw() {
           s.key === 'issued'
             ? {
                 color: new graphic.LinearGradient(0, 0, 0, 1, [
-                  { offset: 0, color: '#466aff36' },
-                  { offset: 1, color: '#466aff04' },
+                  { offset: 0, color: '#0a6cff28' },
+                  { offset: 1, color: '#0a6cff03' },
                 ]),
               }
             : undefined,
@@ -104,6 +108,7 @@ function toggle(k: string) {
 }
 onMounted(() => {
   reducedMotion.addEventListener('change', draw)
+  colorScheme.addEventListener('change', draw)
   chart = init(canvas.value!)
   resize = new ResizeObserver(() => {
     chart?.resize()
@@ -115,6 +120,7 @@ onMounted(() => {
 watch(() => props.points, draw)
 onBeforeUnmount(() => {
   reducedMotion.removeEventListener('change', draw)
+  colorScheme.removeEventListener('change', draw)
   resize?.disconnect()
   chart?.dispose()
   chart = undefined
@@ -165,9 +171,9 @@ onBeforeUnmount(() => {
   opacity: 0.4;
 }
 .legend button span {
-  width: 13px;
-  height: 3px;
-  border-radius: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 .plot {
   position: relative;
@@ -187,7 +193,8 @@ onBeforeUnmount(() => {
   transform: translate(-50%, -50%);
   padding: 5px 11px;
   color: var(--gray);
-  background: #ffffffd9;
+  background: var(--surface);
+  border-radius: 6px;
   font-size: 13px;
 }
 @media (max-width: 600px) {

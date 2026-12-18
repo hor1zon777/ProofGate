@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import { onMounted, ref } from 'vue'
 import OTP from './OTP.vue'
+import PasswordField from './PasswordField.vue'
 import QrcodeVue from 'qrcode.vue'
 import { passkey } from './passkey'
 import VersionBadge from './VersionBadge.vue'
 import {
   ArrowRight,
   ArrowLeft,
-  EyeOff,
-  Eye,
+  Check,
+  Fingerprint,
   Copy,
   CircleAlert,
   LoaderCircle,
@@ -23,7 +25,6 @@ const loginForm = ref<HTMLFormElement>()
 const password = ref(''),
   code = ref(''),
   name = ref(app.recovery ? '' : app.setup ? 'admin' : ''),
-  visible = ref(false),
   busy = ref(false),
   error = ref(''),
   copied = ref(false)
@@ -207,8 +208,8 @@ async function copyKey() {
           <img src="/mark.svg" alt="" />
           ProofGate
         </div>
-        <div class="auth-icon"><LockKeyhole /></div>
-        <div class="row wrap">
+        <div class="row auth-heading">
+          <div class="auth-icon"><LockKeyhole /></div>
           <h1>
             {{
               app.recovery
@@ -226,32 +227,42 @@ async function copyKey() {
           <CircleAlert />
           {{ error }}
         </div>
+        <ol v-if="app.setup" class="setup-steps" aria-label="初始化步骤">
+          <li :aria-current="!invite ? 'step' : undefined" :class="{ done: invite }">
+            <span class="step-marker">
+              <Check v-if="invite" />
+              <template v-else>1</template>
+            </span>
+            访问配置
+          </li>
+          <li :aria-current="invite ? 'step' : undefined">
+            <span class="step-marker">2</span>
+            账户安全
+          </li>
+        </ol>
         <div v-if="!app.setup && props.token && !invite && busy" class="row muted">
           <LoaderCircle class="spin" />
           正在读取邀请信息
         </div>
-        <form v-else-if="app.setup && !invite" class="stack" @submit.prevent="submit">
-          <p>第 1 步，共 2 步 · 确认访问地址与管理员账号</p>
+        <form v-else-if="app.setup && !invite" class="card stack" @submit.prevent="submit">
           <div v-if="app.recovery" class="notice danger">
             完成后将停用所有旧账号并清除会话，请使用新的账号。
           </div>
-          <div v-else-if="!app.protected" class="setup-help">
+          <div v-else-if="!app.protected" class="notice warn">
             首位完成设置的人将获得管理员权限。安装期间请限制访问来源。
           </div>
           <div v-if="insecure" class="notice danger">
             当前 HTTP 连接会明文传输密码和验证器密钥。公网部署请通过 HTTPS 访问，验证组件也需要安全连接。
           </div>
-          <label class="field">
-            管理地址
+          <FormField label="管理地址">
             <input v-model.trim="adminOrigin" type="url" required :readonly="!!app.adminOrigin" />
             <span class="small">安装后仅允许已确认的地址。修改管理地址后请在新地址登录。</span>
-          </label>
+          </FormField>
           <template v-if="!app.recovery">
-            <label class="field">
-              组件地址
+            <FormField label="组件地址">
               <input type="url" v-model.trim="origin" :readonly="!!app.origin" required />
               <span class="small">默认使用当前地址，独立域名请填写完整来源，不含路径。</span>
-            </label>
+            </FormField>
             <label class="field">
               可信反向代理 IP（可选）
               <input
@@ -261,31 +272,33 @@ async function copyKey() {
               />
             </label>
           </template>
-          <label class="field">
-            管理员账号
+          <FormField label="管理员账号">
             <input v-model.trim="name" autocomplete="username" required minlength="3" maxlength="40" />
-          </label>
-          <label v-if="app.protected" class="field">
-            安装密码
-            <input type="password" v-model="setupPassword" required autocomplete="off" />
-          </label>
+          </FormField>
+          <PasswordField v-if="app.protected" label="安装密码" v-model="setupPassword" autocomplete="off" />
           <button class="btn primary big" :disabled="busy">
             下一步
             <LoaderCircle class="spin" v-if="busy" />
             <ArrowRight v-else />
           </button>
         </form>
-        <form v-else ref="loginForm" class="stack" @submit.prevent="submit">
+        <form v-else ref="loginForm" class="card stack" @submit.prevent="submit">
           <button v-if="app.setup" type="button" class="link" @click="back">
             <ArrowLeft />
-            第 2 步，共 2 步 · 返回修改配置
+            返回修改配置
           </button>
           <p v-if="invite">
             账号
             <strong>{{ name }}</strong>
             ，请用身份验证器扫码绑定动态口令。
           </p>
-          <p v-else>使用管理员账户和身份验证器登录。</p>
+          <template v-else>
+            <button type="button" class="btn passkey" @click="withKey" :disabled="busy">
+              <Fingerprint />
+              使用通行密钥登录
+            </button>
+            <div class="method-divider">或</div>
+          </template>
           <div v-if="invite" class="enroll">
             <QrcodeVue :value="invite.uri" :size="126" level="M" render-as="svg" />
             <div>
@@ -307,33 +320,20 @@ async function copyKey() {
               v-model.trim="name"
               :disabled="busy"
               autocomplete="username"
+              autocapitalize="none"
+              :spellcheck="false"
               placeholder="输入管理员账号"
               required
             />
           </label>
-          <label class="field">
-            {{ invite ? '设置密码' : '密码' }}
-            <span class="password-input">
-              <input
-                v-model="password"
-                :disabled="busy"
-                :type="visible ? 'text' : 'password'"
-                :autocomplete="invite ? 'new-password' : 'current-password'"
-                :placeholder="invite ? '至少 12 个字符' : '输入登录密码'"
-                :minlength="invite ? 12 : 1"
-                required
-              />
-              <button
-                type="button"
-                :disabled="busy"
-                @click="visible = !visible"
-                :aria-label="visible ? '隐藏密码' : '显示密码'"
-              >
-                <EyeOff v-if="visible" />
-                <Eye v-else />
-              </button>
-            </span>
-          </label>
+          <PasswordField
+            v-model="password"
+            :label="invite ? '设置密码' : '密码'"
+            :disabled="busy"
+            :autocomplete="invite ? 'new-password' : 'current-password'"
+            :placeholder="invite ? '至少 12 个字符' : '输入登录密码'"
+            :minlength="invite ? 12 : 1"
+          />
           <OTP
             ref="otp"
             v-model="code"
@@ -341,13 +341,9 @@ async function copyKey() {
             :otp-only="!!invite"
             @complete="submitLoginOnComplete"
           />
-          <button class="btn primary big" :disabled="busy">
+          <button type="submit" class="btn primary big" :disabled="busy">
             <LoaderCircle class="spin" v-if="busy" />
             {{ invite ? '完成设置' : '登录' }}
-            <ArrowRight v-if="!busy" />
-          </button>
-          <button type="button" v-if="!invite" class="btn big" @click="withKey" :disabled="busy">
-            使用通行密钥登录
           </button>
         </form>
       </div>
@@ -358,7 +354,7 @@ async function copyKey() {
 <style scoped>
 .login-page {
   min-height: 100dvh;
-  background: white;
+  background: var(--canvas);
   display: grid;
   grid-template-columns: minmax(380px, 44%) auto;
 }
@@ -431,7 +427,8 @@ async function copyKey() {
   color: #50dfbe;
 }
 .login-side {
-  padding: 86px 48px 58px;
+  padding: 76px 40px 48px;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -445,56 +442,96 @@ async function copyKey() {
   font-size: 13px;
 }
 .login-box {
-  width: min(100%, 388px);
+  width: min(100%, 392px);
   display: grid;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
   min-width: 0;
 }
 .login-box > .brand {
   display: none;
 }
+.auth-heading {
+  gap: 12px;
+}
 .login-box h1 {
-  font-size: 28px;
+  font-size: 24px;
 }
 .auth-icon {
-  color: var(--primary);
-  background: #eef3ff;
-  border-radius: 13px;
-  width: 48px;
-  height: 48px;
+  color: var(--brand);
+  background: var(--active);
+  border: 1px solid var(--blue-edge);
+  border-radius: 12px;
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
 }
 .auth-icon svg {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
 }
 .login-box form {
-  gap: 21px;
+  --control-height: 39px;
+  gap: 15px;
+  padding: 22px;
+  grid-template-columns: minmax(0, 1fr);
 }
-.login-box form > p {
-  margin-top: -12px;
+.login-box .passkey {
+  border-radius: var(--control-radius);
+  background: var(--input);
+  border-color: var(--edge);
 }
-.login-box .field {
-  font-size: 14px;
+.passkey svg {
+  color: var(--brand);
+  width: 19px;
+  height: 19px;
 }
-.login-box input {
-  height: 45px !important;
+.method-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -3px 0;
+  color: var(--gray);
+  font-size: 12px;
 }
-.password-input {
+.method-divider::before,
+.method-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.setup-steps {
+  display: flex;
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+}
+.setup-steps li {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  flex: 1;
   position: relative;
-}
-.password-input input {
-  padding-right: 44px !important;
-}
-.password-input button {
-  position: absolute;
-  right: 14px;
-  top: 12px;
+  font-size: 12px;
   color: var(--gray);
 }
-.login-box .primary {
-  margin-top: 6px;
+.setup-steps li[aria-current] {
+  color: var(--fg);
+  font-weight: 600;
+}
+.setup-steps li:first-child::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: calc(50% + 20px);
+  width: calc(100% - 40px);
+  height: 2px;
+  background: var(--edge);
+}
+.setup-steps li.done::after {
+  background: var(--primary);
 }
 .enroll {
   display: flex;
@@ -506,8 +543,17 @@ async function copyKey() {
   font-size: 13px;
   line-height: 1.8;
 }
+.enroll > div {
+  min-width: 0;
+}
 .enroll svg {
   flex: none;
+}
+.enroll > svg {
+  background: white;
+  border: 6px solid white;
+  border-radius: 6px;
+  box-sizing: content-box;
 }
 .enroll p {
   font-size: 12px;
@@ -517,16 +563,11 @@ async function copyKey() {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.enroll summary {
-  cursor: pointer;
-  color: var(--gray);
-}
-.setup-help {
-  padding: 20px;
-  gap: 10px;
-  background: var(--canvas);
-  border-radius: 10px;
-  font-size: 13px;
+@media (max-width: 900px) {
+  .enroll {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
 }
 @media (max-width: 780px) {
   .login-art,
@@ -542,15 +583,17 @@ async function copyKey() {
   }
   .login-side {
     min-height: 100dvh;
-    padding: 80px 24px;
+    padding: 64px 16px 32px;
   }
   .return {
     right: 24px;
     top: 26px;
   }
-  .enroll {
-    flex-wrap: wrap;
-    justify-content: center;
+  .login-box form {
+    padding: 18px;
+  }
+  .login-box h1 {
+    font-size: 22px;
   }
 }
 </style>

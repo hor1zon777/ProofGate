@@ -90,11 +90,13 @@ function toggleRecoveryCode() {
   border: 0;
   padding: 0;
   margin: 0;
-  width: min(100%, 432px);
+  width: min(100%, 360px);
+  grid-template-columns: minmax(0, 1fr);
 }
 .otp-success > input:disabled {
   border-color: var(--green);
   color: var(--green);
-  background-color: #f1fbf7 !important;
+  background-color: var(--good-bg);
+  opacity: 1;
 }
 </style>

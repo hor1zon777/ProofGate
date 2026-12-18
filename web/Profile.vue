@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import { ref } from 'vue'
 import { api, errorText, notify, roleName, type User } from './app'
 import Modal from './Modal.vue'
@@ -46,8 +47,7 @@ async function save() {
           :disabled="busy"
         />
       </label>
-      <label class="field">
-        电子邮件
+      <FormField label="电子邮件">
         <input
           v-model.trim="email"
           type="email"
@@ -56,7 +56,7 @@ async function save() {
           maxlength="254"
           :disabled="busy"
         />
-      </label>
+      </FormField>
       <p class="small">姓名和邮箱仅用于个人资料展示，登录账号保持不变。</p>
       <div v-if="error" class="notice danger" role="alert">{{ error }}</div>
       <div class="form-actions">

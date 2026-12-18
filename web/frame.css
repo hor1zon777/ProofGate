@@ -1,51 +1,24 @@
 @import './motion.css';
+@import './widget.css';
 
 * {
   box-sizing: border-box;
 }
 :root {
-  font-family: Inter, system-ui, 'Microsoft YaHei', sans-serif;
-  --text: #14223f;
-  --muted: #728097;
-  --bg: white;
-  --line: #d6dce8;
-  --box: #b1bbcb;
-  --primary: #345bf1;
-  --green: #009574;
-  --error: #c23947;
+  --primary: #0a6cff;
 }
 :root.dark {
-  --text: #f7f9ff;
-  --muted: #a2b3ce;
-  --bg: #202b41;
-  --line: #394861;
-  --box: #788ba6;
-  --primary: #8ca7ff;
-  --green: #4bddba;
-  --error: #ff9585;
+  --primary: #4ea1ff;
 }
 body {
   margin: 0;
   background: transparent;
 }
+#app {
+  container: verification / inline-size;
+}
 .widget {
-  padding: 0 16px 0 20px;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  text-align: left;
   cursor: pointer;
-  height: 82px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  font: inherit;
-  color: var(--text);
-  transition:
-    border-color var(--fast),
-    background-color var(--settle),
-    color var(--fast);
 }
 .widget:disabled {
   opacity: 1;
@@ -55,6 +28,9 @@ body {
 .widget:where(:enabled:hover) .selector {
   border-color: var(--primary);
 }
+.widget:is(:enabled:hover, :focus-visible):is([data-state='ready'], [data-state='confirm']) .selector {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
+}
 @media (prefers-reduced-motion: no-preference) {
   .widget:enabled:active .selector {
     scale: 0.88;
@@ -62,60 +38,12 @@ body {
   }
 }
 .widget:focus-visible {
-  outline: 3px solid var(--primary);
+  outline: 2px solid var(--primary);
   outline-offset: -3px;
-}
-.selector {
-  width: 25px;
-  height: 25px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  border: 2px solid var(--box);
-  position: relative;
-  transition:
-    border-color var(--fast),
-    background-color var(--fast),
-    border-radius var(--settle) var(--ease-out),
-    scale var(--fast) var(--ease-out);
 }
 .selector svg {
   display: none;
   width: 100%;
-}
-.caption {
-  display: grid;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-}
-.caption b {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  transition: color var(--fast);
-}
-small {
-  font-size: 11px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.emblem {
-  display: grid;
-  gap: 3px;
-  justify-items: center;
-}
-.emblem img {
-  width: 27px;
-  height: 29px;
-}
-.emblem strong {
-  color: var(--muted);
-  font: 600 10px Arial;
-  letter-spacing: -0.2px;
 }
 .widget:is([data-state='issuing'], [data-state='working'], [data-state='solving']) .selector {
   border-color: transparent;
@@ -125,7 +53,7 @@ small {
   content: '';
   position: absolute;
   inset: -2px;
-  border: 3px solid var(--line);
+  border: 3px solid color-mix(in srgb, var(--primary) 20%, transparent);
   border-top-color: var(--primary);
   border-radius: 50%;
   animation: spin 0.75s linear infinite;
@@ -134,13 +62,13 @@ small {
   content: '';
   width: 4px;
   height: 11px;
-  border-inline: 3px solid var(--muted);
+  border-inline: 3px solid var(--widget-muted);
 }
 [data-state='solved'] .selector {
-  border-color: var(--green);
-  background: var(--green);
+  border-color: var(--widget-green);
+  background: var(--widget-green);
   border-radius: 50%;
-  color: var(--bg);
+  color: var(--widget-bg);
   animation: confirm 280ms var(--ease-out);
 }
 [data-state='solved'] .selector svg {
@@ -151,63 +79,19 @@ small {
   animation: draw-check 200ms 60ms var(--ease-out) backwards;
 }
 [data-state='solved'] b {
-  color: var(--green);
+  color: var(--widget-green);
 }
 [data-state='error'] b {
-  color: var(--error);
+  color: var(--widget-error);
 }
 [data-state='error'] .selector {
-  border-color: var(--error);
+  border-color: var(--widget-error);
 }
 [data-state='error'] .caption,
 [data-state='confirm'] .caption,
 [data-state='solved'] .caption {
   animation: rise var(--settle) var(--ease-out);
 }
-@media (max-width: 280px) {
-  .widget {
-    gap: 9px;
-    padding: 0 12px;
-  }
-  .emblem strong {
-    display: none;
-  }
-}
 .widget[data-state='confirm'] .selector {
   border-color: var(--primary);
-}
-.widget:focus-visible {
-  outline-color: var(--primary);
-}
-.emblem {
-  max-width: 92px;
-}
-.emblem img {
-  object-fit: contain;
-}
-.emblem strong {
-  max-width: 100%;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.compact .widget {
-  height: 60px;
-  padding: 0 14px;
-  gap: 10px;
-}
-.compact .caption small,
-.compact .emblem strong {
-  display: none;
-}
-.compact .caption b {
-  font-size: 14px;
-}
-.compact .selector {
-  width: 22px;
-  height: 22px;
-}
-.compact .emblem img {
-  width: 22px;
-  height: 24px;
 }

@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import FilterPopover from './FilterPopover.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import {
   ChevronRight,
-  ListFilter,
   HardDrive,
   ArrowRight,
   Send,
@@ -35,7 +35,6 @@ type Result = {
   to: number
 }
 const hours = ref(24),
-  advanced = ref(false),
   action = ref(''),
   version = ref('')
 const data = ref<Result>(),
@@ -184,32 +183,28 @@ function resetFilters() {
         <option :value="168">最近 7 天</option>
         <option :value="720">最近 30 天</option>
       </select>
-      <button
-        class="btn"
-        @click="advanced = !advanced"
-        :class="{ highlight: advanced || action || version }"
-      >
-        <ListFilter />
-        筛选
-      </button>
+      <FilterPopover :active="!!(action || version)" @reset="resetFilters">
+        <label class="field">
+          业务动作
+          <select v-model="action" aria-label="业务动作">
+            <option value="">全部动作</option>
+            <option v-for="a in actions" :key="a">{{ a }}</option>
+          </select>
+        </label>
+        <label class="field">
+          策略版本
+          <input
+            v-model.lazy="version"
+            type="number"
+            aria-label="策略版本"
+            min="1"
+            placeholder="全部版本"
+          />
+        </label>
+      </FilterPopover>
     </div>
   </div>
   <div class="dashboard-grid">
-    <div v-if="advanced" class="card tools pad">
-      <select v-model="action" aria-label="业务动作">
-        <option value="">全部动作</option>
-        <option v-for="a in actions" :key="a">{{ a }}</option>
-      </select>
-      <input
-        type="number"
-        aria-label="策略版本"
-        placeholder="策略版本"
-        min="1"
-        v-model.lazy="version"
-        style="max-width: 135px"
-      />
-      <button class="link" @click="resetFilters">重置筛选</button>
-    </div>
     <div v-if="error" class="notice danger">
       {{ error }}
       <button class="link" @click="load">重试</button>
@@ -219,8 +214,8 @@ function resetFilters() {
       正在读取统计
     </div>
     <template v-if="data">
-      <div class="stats">
-        <article class="card stat" v-for="item in cards" :key="item.name">
+      <div class="card kpis">
+        <article class="stat" v-for="item in cards" :key="item.name">
           <div class="spread">
             <span>{{ item.name }}</span>
             <span class="stat-icon" :class="item.color"><component :is="item.icon" /></span>
@@ -252,7 +247,7 @@ function resetFilters() {
                 <div
                   :style="{
                     '--ratio': counts.issued ? counts[s] / counts.issued : 0,
-                    background: ['#315af1', '#6186ff', '#36b8c4', '#13b293'][i],
+                    background: ['var(--ring)', '#8b5cf6', '#14b8a6', '#10b981'][i],
                   }"
                 ></div>
               </div>
@@ -271,13 +266,14 @@ function resetFilters() {
             <ChevronRight />
           </a>
         </div>
-        <EventTable :rows="rows" mini />
-        <div v-if="!rows.length && app.demo" class="try">
-          <a class="btn" :href="app.origin">
-            体验验证
-            <ExternalLink />
-          </a>
-        </div>
+        <EventTable :rows="rows" mini>
+          <template #empty-action>
+            <a v-if="app.demo" class="btn primary" :href="app.origin">
+              体验验证
+              <ExternalLink />
+            </a>
+          </template>
+        </EventTable>
       </section>
       <div class="split bottom">
         <section class="card">
@@ -394,58 +390,47 @@ function resetFilters() {
 .updated {
   padding-left: 13px;
   margin-left: 13px;
-  border-left: 1px solid #d7dfeb;
+  border-left: 1px solid var(--line);
   font-size: 12px;
-  color: #8794aa;
-}
-.highlight {
-  color: var(--primary);
-  border-color: #b8caff;
-}
-.stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 18px;
+  color: var(--gray);
 }
 .stat {
-  padding: 17px 21px 19px;
+  padding: 12px 16px 15px;
+  min-width: 0;
 }
 .stat .spread {
   font-size: 13px;
-  color: #52627c;
+  color: var(--dim);
   font-weight: 500;
 }
 .stat-icon {
   display: grid;
   place-items: center;
   border-radius: 10px;
-  width: 35px;
-  height: 35px;
+  width: 30px;
+  height: 30px;
+  background: var(--surface);
 }
 .stat-icon svg {
   width: 18px;
   height: 18px;
 }
 .stat-icon.blue {
-  color: #315af1;
-  background: #edf2ff;
+  color: var(--brand);
 }
 .stat-icon.mint {
-  color: #02a486;
-  background: #e4f8f2;
+  color: var(--green);
 }
 .stat-icon.orange {
-  color: #e08527;
-  background: #fff3e4;
+  color: #ea880f;
 }
 .stat-icon.purple {
-  color: #8154ed;
-  background: #f3edff;
+  color: #8b5cf6;
 }
 .stat strong {
   font-variant-numeric: tabular-nums;
   display: block;
-  font-size: 31px;
+  font-size: 28px;
   letter-spacing: -0.04em;
   margin: 2px 0 5px;
   line-height: 1.35;
@@ -487,9 +472,9 @@ function resetFilters() {
   font-size: 12px;
 }
 .bar {
-  height: 7px;
+  height: 6px;
   border-radius: 5px;
-  background: #edf1f7;
+  background: var(--inset);
   overflow: hidden;
 }
 .bar div {
@@ -506,11 +491,6 @@ function resetFilters() {
   margin: 0 23px 18px;
   font-size: 12px;
   color: var(--gray);
-}
-.try {
-  margin-top: -36px;
-  text-align: center;
-  padding-bottom: 26px;
 }
 .quality {
   display: grid;
@@ -590,9 +570,6 @@ function resetFilters() {
   color: var(--primary);
 }
 @media (max-width: 1160px) {
-  .stats {
-    gap: 13px;
-  }
   .stat {
     padding: 15px;
   }
@@ -602,24 +579,20 @@ function resetFilters() {
   }
 }
 @media (max-width: 830px) {
-  .stats {
-    grid-template-columns: 1fr 1fr;
-  }
   .split {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 600px) {
-  .stats {
-    gap: 11px;
-  }
   .stat {
-    padding: 13px;
+    padding: 10px;
   }
   .stat .spread {
+    gap: 4px;
     font-size: 12px;
   }
   .stat-icon {
+    flex: none;
     width: 27px;
     height: 27px;
     border-radius: 7px;
@@ -629,7 +602,7 @@ function resetFilters() {
     height: 15px;
   }
   .stat strong {
-    font-size: 26px;
+    font-size: 24px;
   }
   .stat p {
     font-size: 11px;
@@ -642,6 +615,11 @@ function resetFilters() {
   }
   .quality > div {
     font-size: 12px;
+  }
+}
+@media (max-width: 360px) {
+  .stat-icon {
+    display: none;
   }
 }
 </style>

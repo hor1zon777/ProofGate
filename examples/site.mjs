@@ -46,10 +46,19 @@ export function example({ origin, service, site, secret, deliverAlternative }) {
         return res.end(
           `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">
     <title>ProofGate · 独立站点示例</title><meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>body{font:15px system-ui;background:#f4f7fc;color:#17274a;margin:0;padding:14vh 16px}
-    main{width:330px;max-width:100%;margin:auto}h1{font-size:24px}p{color:#637289}
-    button{width:100%;border:0;background:#315af1;color:white;padding:12px;border-radius:7px;margin:16px auto;font:inherit}
-    button:disabled{opacity:.5}output{color:#147c67}</style></head>
+    <style>
+    :root{color-scheme:light dark;font:14px/1.5 system-ui;color:light-dark(#1e293b,#f1f5f9);background:light-dark(#f8fafc,#1b1c20)}
+    body{margin:0;padding:14vh 16px}main{max-width:330px;margin:auto;padding:20px;background:light-dark(white,#232428);
+    border:1px solid light-dark(#e2e8f0,#ffffff1a);border-radius:14px;box-shadow:0 1px 3px #0f172a1a}
+    h1{font-size:21px;margin:0}p{margin:6px 0 20px;color:light-dark(#64748b,#a8b0be)}
+    button,input{box-sizing:border-box;width:100%;padding:9px 10px;font:inherit;border-radius:7px}
+    button{color:white;background:#0a6cff;border:0;cursor:pointer;margin-top:14px}
+    button:hover:enabled{background:#0a63ea}button:disabled{opacity:.5;cursor:not-allowed}
+    button:focus-visible{outline:2px solid #0a6cff;outline-offset:2px}
+    input,#abandon{margin-top:6px;color:inherit;border:1px solid light-dark(#cbd5e1,#ffffff30);background:light-dark(white,#1b1c1f)}
+    input:focus{outline:2px solid transparent;border-color:#0a6cff;box-shadow:0 0 0 3px #0a6cff40}
+    output:not(:empty){display:block;margin:14px 0;padding:10px 12px;border-radius:8px;background:light-dark(#e9f2ff,#1d3457)}
+    </style></head>
     <body><main><h1>站点接入示例</h1><p>此页面由独立的业务服务器提供。</p>
     <form><div id="pow"></div><button disabled>提交表单</button></form><output aria-live="polite"></output>
     <form id="other" hidden><label>业务验证口令<input autocomplete="one-time-code" inputmode="numeric" required maxlength="8" pattern="[0-9]{8}"></label><button>验证口令并提交</button><button type="button" id="abandon">放弃本次操作</button></form></main>

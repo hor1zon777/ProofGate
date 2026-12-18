@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import { computed, ref } from 'vue'
 import {
   Plus,
@@ -267,12 +268,10 @@ async function saveKey() {
   <Modal v-if="mode" :title="labels[mode]" :busy="busy" @close="open('')">
     <form @submit.prevent="submit" v-if="mode !== 'secret'" class="stack">
       <template v-if="mode === 'create' || mode === 'edit'">
-        <label class="field">
-          站点名称
+        <FormField label="站点名称">
           <input v-model.trim="form.name" placeholder="例如 用户中心" maxlength="48" required />
-        </label>
-        <label class="field">
-          允许来源
+        </FormField>
+        <FormField label="允许来源">
           <textarea
             v-model="form.origins"
             :disabled="current?.id === 'local_demo'"
@@ -280,9 +279,8 @@ async function saveKey() {
             placeholder="https://app.example.com"
           ></textarea>
           <small>每行一个完整来源，包含协议和端口（如有）。不填路径或末尾斜杠。</small>
-        </label>
-        <label class="field">
-          业务动作
+        </FormField>
+        <FormField label="业务动作">
           <input
             v-model="form.actions"
             :disabled="current?.id === 'local_demo'"
@@ -290,7 +288,7 @@ async function saveKey() {
             required
           />
           <small>使用小写英文，多个动作以逗号分隔。</small>
-        </label>
+        </FormField>
         <div v-if="mode === 'edit'" class="spread">
           <span>启用站点</span>
           <button
@@ -323,14 +321,12 @@ async function saveKey() {
             <input type="datetime-local" v-model="starts" />
           </label>
           <div class="form-grid">
-            <label class="field">
-              重叠期（分钟）
+            <FormField label="重叠期（分钟）">
               <input type="number" min="0" max="1440" required v-model.number="overlap" />
-            </label>
-            <label class="field">
-              有效天数（0 不限）
+            </FormField>
+            <FormField label="有效天数（0 不限）">
               <input type="number" min="0" max="3650" required v-model.number="days" />
-            </label>
+            </FormField>
           </div>
           <div class="tools">
             <b>接口权限</b>
@@ -401,9 +397,9 @@ async function saveKey() {
   max-width: 100%;
 }
 .search input {
-  font-size: 13px !important;
-  height: 35px !important;
-  padding-left: 36px !important;
+  font-size: 13px;
+  height: 35px;
+  padding-left: 36px;
 }
 .search svg {
   position: absolute;
@@ -424,7 +420,8 @@ async function saveKey() {
   width: 45px;
   height: 45px;
   background: var(--active);
-  color: var(--primary);
+  color: var(--brand);
+  border: 1px solid var(--blue-edge);
 }
 .site-mark svg {
   width: 23px;
@@ -449,10 +446,10 @@ async function saveKey() {
 }
 .site-data {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 0.7fr;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.7fr);
   gap: 18px;
   padding: 16px 18px;
-  background: #f7f9fd;
+  background: var(--inset);
   border-radius: 10px;
 }
 .site-data > div > span {
@@ -467,12 +464,12 @@ async function saveKey() {
   color: var(--dim);
 }
 .site-data code {
-  color: #465776;
+  color: var(--brand);
   font-size: 12px;
-  background: white;
-  border: 1px solid var(--line);
+  background: var(--active);
+  border: 1px solid var(--blue-edge);
   border-radius: 5px;
-  padding: 1px 7px;
+  padding: 2px 7px;
   overflow-wrap: anywhere;
 }
 @media (max-width: 790px) {

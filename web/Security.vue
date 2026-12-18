@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
 import { ShieldCheck, Fingerprint, Monitor, History, TriangleAlert, KeyRound } from '@lucide/vue'
 import { api, notify, time, errorText } from './app'
@@ -316,29 +317,25 @@ onMounted(load)
       <button class="btn" @click="open()">已保存恢复码</button>
     </div>
     <form v-else class="stack" @submit.prevent="submit">
-      <label v-if="mode === 'bind'" class="field">
-        验证器名称
+      <FormField v-if="mode === 'bind'" label="验证器名称">
         <input v-model.trim="label" required maxlength="36" placeholder="例如 办公电脑" />
-      </label>
+      </FormField>
       <p v-else-if="label" style="overflow-wrap: anywhere">{{ label }}</p>
-      <label v-if="mode === 'resolve'" class="field">
-        处理结果
+      <FormField v-if="mode === 'resolve'" label="处理结果">
         <input v-model.trim="result" required maxlength="120" />
-      </label>
-      <label v-if="mode === 'approve'" class="field">
-        审批结果
+      </FormField>
+      <FormField v-if="mode === 'approve'" label="审批结果">
         <select v-model="result" required>
           <option value="">请选择</option>
           <option value="approved">批准</option>
           <option value="rejected">拒绝</option>
         </select>
-      </label>
+      </FormField>
       <p v-if="mode === 'codes'" class="notice warn">将立即作废所有旧恢复码。</p>
-      <label v-if="mode === 'remove'" class="field">
-        输入完整编号以确认移除
+      <FormField v-if="mode === 'remove'" label="输入完整编号以确认移除">
         <code style="overflow-wrap: anywhere">{{ id }}</code>
         <input v-model.trim="confirm" required />
-      </label>
+      </FormField>
       <OTP ref="otp" :disabled="busy" v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">

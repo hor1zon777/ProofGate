@@ -238,12 +238,12 @@ onBeforeUnmount(() => {
           <img src="/mark.svg" alt="" />
           ProofGate
         </a>
-        <nav>
-          <a href="#" :class="{ selected: !guide }">在线演示</a>
-          <a href="#guide" :class="{ selected: guide }">接入指南</a>
+        <nav aria-label="演示导航">
+          <a href="#" :aria-current="!guide ? 'page' : undefined">在线演示</a>
+          <a href="#guide" :aria-current="guide ? 'page' : undefined">接入指南</a>
         </nav>
       </div>
-      <a class="btn" href="/admin">
+      <a class="btn primary" href="/admin">
         管理控制台
         <ArrowUpRight />
       </a>
@@ -269,7 +269,7 @@ onBeforeUnmount(() => {
               组件预览
             </h2>
             <div class="row">
-              <div class="segment themes">
+              <div class="segment themes" role="group" aria-label="预览主题">
                 <button
                   title="浅色主题"
                   aria-label="浅色主题"
@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div class="stage" :class="{ dark }">
+          <div class="stage preview-mat" :class="{ dark }">
             <div class="demo-box" :class="{ compact }">
               <div ref="host" class="iframe-host"></div>
               <button v-show="error && !tokenReady" class="btn big primary" @click="reset">
@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
           <div class="demo-footer stack">
             <div class="spread wrap">
               <span>交互方式</span>
-              <div class="segment wrap">
+              <div class="segment modes" role="group" aria-label="交互方式">
                 <button
                   v-for="(label, k) in modes"
                   :key="k"
@@ -369,13 +369,10 @@ onBeforeUnmount(() => {
             <li
               v-for="(s, i) in steps"
               :key="i"
-              :class="{
-                done: stage > i + 1,
-                active: stage === i + 1 || (!stage && !i),
-                failed: error && stage === i + 1,
-              }"
+              :aria-current="(stage || 1) === i + 1 ? 'step' : undefined"
+              :class="{ done: stage > i + 1, failed: error && (stage || 1) === i + 1 }"
             >
-              <span class="number">
+              <span class="step-marker">
                 <Check v-if="stage > i + 1" />
                 <LoaderCircle class="spin" v-else-if="running && stage === i + 1" />
                 <template v-else>{{ i + 1 }}</template>
@@ -449,7 +446,7 @@ onBeforeUnmount(() => {
 <style>
 .demo-nav {
   border-bottom: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
 }
 .demo-width {
   max-width: 1168px;
@@ -460,45 +457,32 @@ onBeforeUnmount(() => {
   height: 70px;
 }
 .demo-nav nav {
-  --tab-gap: 34px;
-  position: relative;
   display: flex;
-  align-self: stretch;
   align-items: center;
-  height: 70px;
-  gap: var(--tab-gap);
-  margin-left: 47px;
+  gap: 6px;
+  margin-left: 36px;
 }
 .demo-nav nav a {
-  display: flex;
-  height: 100%;
-  align-items: center;
+  padding: 6px 14px;
+  border-radius: 999px;
   font-weight: 500;
-  color: #606f87;
-  transition: color var(--fast);
+  color: var(--gray);
+  transition:
+    color var(--fast),
+    background-color var(--fast);
   white-space: nowrap;
 }
 .demo-nav nav a:hover {
   text-decoration: none;
-  color: var(--primary);
+  color: var(--text);
 }
-.demo-nav nav a.selected {
-  color: var(--primary);
+.demo-nav nav a[aria-current] {
+  background: var(--inset);
+  color: var(--fg);
   font-weight: 600;
 }
-.demo-nav nav::after {
-  content: '';
-  height: 3px;
-  border-radius: 2px 2px 0 0;
-  background: var(--primary);
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: calc((100% - var(--tab-gap)) / 2);
-  transition: transform var(--settle) var(--ease-out);
-}
-.demo-nav nav:has(a:last-child.selected)::after {
-  transform: translateX(calc(100% + var(--tab-gap)));
+.demo-nav .btn {
+  border-radius: 999px;
 }
 .playground {
   padding-top: 36px;
@@ -520,18 +504,15 @@ onBeforeUnmount(() => {
 .service {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
+  gap: 8px;
   font-size: 13px;
-  color: #455572;
-  background: white;
-  border: 1px solid #e2e7ef;
-  border-radius: 30px;
+  color: var(--dim);
   white-space: nowrap;
 }
 .service .dot {
-  color: #0fb590;
-  box-shadow: 0 0 0 4px #e4f7f0;
+  width: 10px;
+  height: 10px;
+  color: #10b981;
 }
 .workspace {
   display: grid;
@@ -549,35 +530,13 @@ onBeforeUnmount(() => {
   padding: 0 23px;
 }
 .workspace .card-head h2 svg {
-  color: #52617c;
-  width: 19px;
-  height: 19px;
-}
-.themes {
-  --item-width: 33px;
-  position: relative;
-}
-.themes::before {
-  content: '';
-  position: absolute;
-  inset: 3px auto 3px 3px;
-  width: var(--item-width);
-  background: white;
-  border-radius: 7px;
-  box-shadow: 0 1px 4px #25324a20;
-  transition: transform var(--settle) var(--ease-out);
-}
-.themes:has(button:last-child.on)::before {
-  transform: translateX(calc(100% + 3px));
+  color: var(--dim);
+  width: 18px;
+  height: 18px;
 }
 .themes button {
-  position: relative;
-  width: var(--item-width);
+  width: 38px;
   padding: 0;
-}
-.themes button.on {
-  box-shadow: none;
-  background: transparent;
 }
 .preview .card-head > .row {
   gap: 12px;
@@ -588,36 +547,8 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
   position: relative;
-  background-color: #f2f6ff;
-  background-image:
-    radial-gradient(#cdd8f2 1px, transparent 1px), radial-gradient(ellipse at center, #fff 0%, #f2f6ff 75%);
-  background-size:
-    18px 18px,
-    100% 100%;
-  background-position: center;
   padding: 40px 20px;
   min-height: 280px;
-  isolation: isolate;
-}
-.stage.dark .iframe-host {
-  color: #dce6fd;
-}
-.stage::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  opacity: 0;
-  background-size: inherit;
-  background-position: inherit;
-  background-color: #111e37;
-  background-image:
-    radial-gradient(#304162 1px, transparent 1px),
-    radial-gradient(ellipse at center, #1c3152 0%, #111e37 75%);
-  transition: opacity var(--settle) ease;
-}
-.stage.dark::before {
-  opacity: 1;
 }
 .demo-box {
   width: min(330px, 100%);
@@ -628,26 +559,20 @@ onBeforeUnmount(() => {
 }
 .demo-box .btn {
   width: 100%;
-  min-height: 43px;
   gap: 10px;
 }
 .demo-box .btn:disabled {
   opacity: 1;
-  background: #d8e1f5;
-  border-color: #d8e1f5;
-  color: #6c7fa4;
-  box-shadow: none;
+  background: #e2e8f0;
+  color: #64748b;
 }
 .dark .demo-box .btn:disabled {
-  background: #334662;
-  border-color: #334662;
-  color: #95a9c5;
+  background: #303135;
+  color: #9ca3af;
 }
-.iframe-host {
-  border-radius: 10px;
-  box-shadow:
-    0 8px 24px #1838840e,
-    0 2px 5px #203a6a09;
+.iframe-host:has(iframe:not([aria-hidden='true'])) {
+  border-radius: 14px;
+  box-shadow: var(--shadow);
 }
 .iframe-host iframe {
   animation: appear var(--fast) ease-out;
@@ -667,14 +592,17 @@ onBeforeUnmount(() => {
 .demo-footer.stack {
   gap: 10px;
 }
-.demo-footer .segment button {
-  padding-inline: 10px;
+.demo-footer .modes {
+  max-width: 100%;
+}
+.demo-footer .modes button {
+  padding-inline: clamp(6px, 1vw, 11px);
 }
 .demo-footer {
   border-top: 1px solid var(--line);
   padding: 16px 23px;
   font-size: 13px;
-  color: #55647b;
+  color: var(--dim);
 }
 .flow ol {
   list-style: none;
@@ -683,11 +611,9 @@ onBeforeUnmount(() => {
   padding: 22px 24px;
   flex: 1;
 }
-.flow .pill,
-.flow li .number {
+.flow .pill {
   transition:
     color var(--fast),
-    border-color var(--fast),
     background-color var(--fast);
 }
 .flow li {
@@ -696,32 +622,18 @@ onBeforeUnmount(() => {
   position: relative;
   align-items: flex-start;
 }
-.flow li .number {
-  border-radius: 50%;
-  flex: none;
-  display: grid;
-  place-items: center;
-  background: #f2f5fa;
-  border: 1px solid #e7ecf4;
-  width: 30px;
-  height: 30px;
-  color: #7d8ca6;
-  font:
-    600 13px 'Segoe UI',
-    sans-serif;
-}
 .flow li:not(:last-child)::before,
 .flow li:not(:last-child)::after {
   content: '';
   position: absolute;
-  top: 36px;
+  top: 33px;
   bottom: -18px;
-  left: 14px;
-  width: 1px;
-  background: #e0e6f1;
+  left: 13px;
+  width: 2px;
+  background: var(--line);
 }
 .flow li:not(:last-child)::after {
-  background: #47c5a6;
+  background: var(--ring);
   transform-origin: top;
   transform: scaleY(0);
   transition: transform var(--settle) var(--ease-out);
@@ -729,21 +641,15 @@ onBeforeUnmount(() => {
 .flow li.done:not(:last-child)::after {
   transform: scaleY(1);
 }
-.flow li.active .number {
-  background: #eaf0ff;
-  border-color: #c9d7ff;
-  color: var(--primary);
-}
-.flow li.done .number {
-  background: #ddf8ee;
-  border-color: #bbefdd;
-  color: var(--green);
-  animation: confirm var(--settle) var(--ease-out);
-}
-.flow li.failed .number {
-  background: #fff0f1;
-  border-color: #fedbdd;
+.flow li.failed .step-marker {
+  background: var(--bad-bg);
+  border-color: var(--bad);
+  box-shadow: 0 0 0 4px var(--bad-bg);
   color: var(--bad);
+}
+.flow li:not([aria-current], .done) b {
+  color: var(--gray);
+  font-weight: 500;
 }
 .flow li b {
   font-size: 14px;
@@ -754,56 +660,42 @@ onBeforeUnmount(() => {
 }
 .flow li .time {
   margin-left: auto;
-  color: #8392ac;
+  color: var(--gray);
   font-size: 12px;
   margin-top: 4px;
   white-space: nowrap;
 }
 .flow li .time.measured {
+  color: var(--dim);
   animation: rise var(--settle) var(--ease-out);
 }
 .flow-result {
   padding: 0 23px 20px;
 }
 .flow-result .notice {
-  border: 0;
-  padding: 11px 13px;
-  color: #476096;
-  background: #f2f6ff;
-}
-.flow-result .notice svg {
-  color: var(--primary);
-}
-.flow-result .good,
-.flow-result .good svg {
-  color: var(--green);
-  background: #e9faf4;
-}
-.flow-result .danger,
-.flow-result .danger svg {
-  color: var(--bad);
-  background: #fff3f2;
+  padding: 10px 12px;
 }
 .terminal {
-  border-radius: 14px;
-  color: #ecf1ff;
-  background: #111d33;
+  border-radius: var(--card-radius);
+  color: #f8fafc;
+  background: #0f172a;
   overflow: hidden;
-  box-shadow: 0 4px 10px #0c203c06;
+  border: 1px solid #ffffff1a;
+  box-shadow: var(--shadow);
 }
 .terminal > .spread {
   padding: 14px 22px;
-  border-bottom: 1px solid #29354c;
+  border-bottom: 1px solid #ffffff1a;
 }
 .terminal h2 {
   font-size: 14px;
   gap: 9px;
 }
 .terminal h2 svg {
-  color: #9bb8fb;
+  color: #94a3b8;
 }
 .terminal button {
-  color: #a5b3c9;
+  color: #cbd5e1;
   gap: 6px;
   font-size: 12px;
   transition:
@@ -818,39 +710,44 @@ onBeforeUnmount(() => {
   color: white;
 }
 .log-view {
-  padding: 14px 22px;
-  height: 116px;
+  margin-block: 12px;
+  padding-inline: 22px;
+  height: 112px;
   overflow: auto;
   scrollbar-color: #40506a transparent;
   font-size: 13px;
+}
+.log-view p {
+  color: #94a3b8;
 }
 .log-row {
   animation: appear var(--fast) ease-out;
   display: grid;
   gap: 16px;
-  grid-template-columns: 64px 49px auto;
+  grid-template-columns: 64px 49px minmax(0, 1fr);
+  overflow-wrap: anywhere;
   line-height: 28px;
-  color: #c9d5ed;
+  color: #e2e8f0;
 }
 .log-row .mono:first-child {
-  color: #8795b0;
+  color: #94a3b8;
 }
 .log-row strong {
   font-size: 12px;
-  color: #83acff;
+  color: #60a5fa;
   letter-spacing: 0.02em;
 }
 .log-row strong[data-type='200'],
 .log-row strong[data-type='PoW'] {
-  color: #56dec1;
+  color: #6ee7b7;
 }
 .log-row strong[data-type='ERROR'] {
-  color: #ff827f;
+  color: #fda4af;
 }
 .demo-bottom {
   padding: 20px 1px 0;
   font-size: 12px;
-  color: #8593a9;
+  color: var(--gray);
 }
 .demo-bottom .version {
   margin-left: 5px;
@@ -885,7 +782,6 @@ onBeforeUnmount(() => {
   }
   .demo-nav nav {
     margin-left: 22px;
-    --tab-gap: 16px;
   }
   .demo-width {
     padding-inline: 16px;
@@ -920,11 +816,11 @@ onBeforeUnmount(() => {
     padding: 18px;
   }
   .log-view {
-    padding: 12px 15px;
+    padding-inline: 15px;
     font-size: 12px;
   }
   .log-row {
-    grid-template-columns: 56px 38px auto;
+    grid-template-columns: 56px 38px minmax(0, 1fr);
     gap: 10px;
   }
 }
@@ -940,8 +836,16 @@ onBeforeUnmount(() => {
     left: 0;
     height: 42px;
     margin-left: 16px;
-    --tab-gap: 26px;
     font-size: 13px;
+  }
+  .demo-footer .modes {
+    display: flex;
+    width: 100%;
+  }
+  .demo-footer .modes button {
+    flex: 1;
+    padding-inline: 3px;
+    font-size: 12px;
   }
   .demo-nav .btn {
     font-size: 12px;

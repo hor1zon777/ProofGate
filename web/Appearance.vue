@@ -2,6 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { api, notify, errorText, type Site } from './app'
 import Modal from './Modal.vue'
+import './widget.css'
 const props = defineProps<{ site: Site }>()
 const emit = defineEmits<{ close: [] }>()
 const value = ref({ brand: '', color: '#345bf1', logo: '', size: 'normal' })
@@ -56,42 +57,41 @@ async function submit() {
   <Modal title="组件外观" :busy="busy" @close="emit('close')">
     <div v-if="!loaded" class="notice">{{ error || '正在读取站点配置…' }}</div>
     <form v-else class="stack" @submit.prevent="submit">
-      <div class="spread">
+      <div class="spread wrap">
         <strong>{{ site.name }}</strong>
-        <div class="segment">
-          <button type="button" :class="{ on: !dark }" @click="dark = false">浅色</button>
-          <button type="button" :class="{ on: dark }" @click="dark = true">深色</button>
+        <div class="segment" role="group" aria-label="预览主题">
+          <button type="button" :aria-pressed="!dark" :class="{ on: !dark }" @click="dark = false">
+            浅色
+          </button>
+          <button type="button" :aria-pressed="dark" :class="{ on: dark }" @click="dark = true">
+            深色
+          </button>
         </div>
       </div>
-      <div class="sample" :class="{ dark }">
-        <div
-          class="preview"
-          :class="{ compact: value.size === 'compact' }"
-          :style="{ borderColor: value.color }"
-        >
-          <span class="square" :style="{ borderColor: value.color }" />
-          <div>
+      <div class="sample preview-mat" :class="{ dark, compact: value.size === 'compact' }">
+        <div class="widget preview" :style="{ '--primary': value.color }">
+          <span class="selector" />
+          <span class="caption">
             <b>点击验证</b>
             <small>安全检查 · 工作量证明</small>
-          </div>
-          <div class="icon">
+          </span>
+          <span class="emblem">
             <img :src="value.logo || '/mark.svg'" alt="" />
-            <span>{{ value.brand || 'ProofGate' }}</span>
-          </div>
+            <strong>{{ value.brand || 'ProofGate' }}</strong>
+          </span>
         </div>
       </div>
       <div class="field">
         组件尺寸
-        <div class="segment sizes" role="group" aria-label="组件尺寸">
+        <div class="sizes" role="group" aria-label="组件尺寸">
           <button
             type="button"
             v-for="s in ['normal', 'compact']"
             :key="s"
             :aria-pressed="value.size === s"
-            :class="{ on: value.size === s }"
             @click="value.size = s"
           >
-            {{ s === 'compact' ? '紧凑型' : '标准型' }}
+            <b>{{ s === 'compact' ? '紧凑型' : '标准型' }}</b>
             <small>{{ s === 'compact' ? '258 × 60' : '330 × 82' }}</small>
           </button>
         </div>
@@ -113,7 +113,7 @@ async function submit() {
         <div class="tools">
           <label class="btn">
             选择图片
-            <input style="display: none" type="file" accept="image/png,image/jpeg" @change="pick" />
+            <input type="file" accept="image/png,image/jpeg" @change="pick" />
           </label>
           <button class="link" v-if="value.logo" type="button" @click="value.logo = ''">
             恢复默认图标
@@ -131,99 +131,87 @@ async function submit() {
 </template>
 <style scoped>
 .sample {
+  container: verification / inline-size;
   min-height: 130px;
   grid-template-columns: minmax(0, 1fr);
-  background: #f1f5ff;
   padding: 24px 12px;
   display: grid;
   place-items: center;
   border-radius: 12px;
-  transition:
-    background-color var(--settle),
-    color var(--settle);
 }
-.sample.dark {
-  background: #131f39;
-  color: white;
-}
-.preview {
+.sample .preview {
   width: min(330px, 100%);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 82px;
-  background: white;
-  border-radius: 10px;
-  padding: 0 16px;
-  border: 1px solid;
-  transition:
-    background-color var(--settle),
-    width var(--settle) var(--ease-out),
-    min-height var(--settle) var(--ease-out);
+  box-shadow: var(--shadow);
 }
-.dark .preview {
-  background: #202b41;
-}
-.sizes button {
-  flex: 1;
-  min-height: 42px;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.sizes .on {
-  color: var(--primary);
-}
-.preview.compact {
+.sample.compact .preview {
   width: min(258px, 100%);
-  min-height: 60px;
-  padding: 0 14px;
+}
+.preview:hover,
+.preview:hover .selector,
+form:has(input[type='color']:focus) :is(.preview, .selector) {
+  border-color: var(--primary);
+}
+.sizes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-.compact small,
-.compact .icon span {
-  display: none;
-}
-.compact .icon img {
-  width: 22px;
-  height: 24px;
-}
-.compact .square {
-  width: 22px;
-  height: 22px;
-}
-.square {
-  width: 24px;
-  height: 24px;
-  border: 2px solid;
-  border-radius: 6px;
-  flex: none;
-}
-.preview div {
+.sizes button {
   display: grid;
-  gap: 4px;
-  min-width: 0;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  text-align: left;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--fg);
+  transition:
+    background-color var(--fast),
+    border-color var(--fast),
+    box-shadow var(--fast);
 }
-.preview small,
-.icon span {
-  font-size: 11px;
-  opacity: 0.75;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sizes button::after {
+  content: '';
+  grid-area: 1 / 2;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--input);
 }
-.preview .icon {
-  margin-left: auto;
-  justify-items: center;
-  max-width: 92px;
+.sizes button:hover {
+  border-color: var(--edge);
 }
-.icon img {
-  width: 27px;
-  height: 29px;
-  object-fit: contain;
+.sizes button[aria-pressed='true'] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+  background: var(--active);
 }
-input[type='color'] {
-  height: 34px !important;
-  width: 58px !important;
-  padding: 2px !important;
+.sizes button[aria-pressed='true']::after {
+  border: 5px solid var(--primary);
+  background: white;
+}
+.sizes small {
+  grid-column: 1/-1;
+  font-variant-numeric: tabular-nums;
+}
+label.btn {
+  position: relative;
+  cursor: pointer;
+}
+label.btn:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+input[type='file'] {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 </style>

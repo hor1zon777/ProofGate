@@ -1,0 +1,123 @@
+/* Shared by the embedded button and the non-interactive site appearance preview. */
+.widget {
+  --widget-bg: #fff;
+  --widget-text: #1e293b;
+  --widget-muted: #64748b;
+  --widget-line: #e2e8f0;
+  --widget-box: #b3c1d4;
+  --widget-green: #07836a;
+  --widget-error: #c23947;
+  width: 100%;
+  height: 82px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px 0 20px;
+  border: 1px solid var(--widget-line);
+  border-radius: 14px;
+  background: var(--widget-bg);
+  color: var(--widget-text);
+  text-align: left;
+  font:
+    14px/1.4 Inter,
+    system-ui,
+    'Microsoft YaHei',
+    sans-serif;
+  letter-spacing: normal;
+  transition:
+    border-color var(--fast),
+    background-color var(--settle),
+    color var(--fast);
+}
+.dark .widget {
+  --widget-bg: #232428;
+  --widget-text: #f1f5f9;
+  --widget-muted: #abb1bd;
+  --widget-line: #ffffff24;
+  --widget-box: #ffffff52;
+  --widget-green: #6ee7b7;
+  --widget-error: #fda4af;
+}
+.widget .selector {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1.5px solid var(--widget-box);
+  position: relative;
+  transition:
+    border-color var(--fast),
+    background-color var(--fast),
+    border-radius var(--settle) var(--ease-out),
+    box-shadow var(--fast),
+    scale var(--fast) var(--ease-out);
+}
+.widget .caption {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.widget .caption b {
+  font-size: 15px;
+  font-weight: 600;
+  transition: color var(--fast);
+}
+.widget small,
+.widget .emblem strong {
+  font-size: 11px;
+  color: var(--widget-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.widget .emblem {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  max-width: 92px;
+  min-width: 0;
+}
+.widget .emblem img {
+  width: 27px;
+  height: 29px;
+  object-fit: contain;
+}
+.widget .emblem strong {
+  max-width: 100%;
+  font:
+    600 10px Arial,
+    sans-serif;
+  letter-spacing: -0.2px;
+}
+.compact .widget {
+  height: 60px;
+  padding: 0 14px;
+  gap: 10px;
+}
+.compact .widget .caption small,
+.compact .widget .emblem strong {
+  display: none;
+}
+.compact .widget .caption b {
+  font-size: 14px;
+}
+.compact .widget .selector {
+  width: 22px;
+  height: 22px;
+}
+.compact .widget .emblem img {
+  width: 22px;
+  height: 24px;
+}
+@container verification (max-width: 280px) {
+  .widget {
+    gap: 9px;
+    padding: 0 12px;
+  }
+  .widget .emblem strong {
+    display: none;
+  }
+}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
 import { UserPlus, Copy, Check, Users, KeyRound } from '@lucide/vue'
 import { api, app, roleName, roleGrants, notify, siteLabel, time, errorText, type User } from './app'
@@ -168,10 +169,9 @@ onMounted(load)
   >
     <form class="stack" @submit.prevent="submit">
       <template v-if="mode === 'invite'">
-        <label class="field">
-          账号
+        <FormField label="账号">
           <input v-model.trim="name" placeholder="3 至 40 个字符" minlength="3" maxlength="40" required />
-        </label>
+        </FormField>
         <label class="field">
           角色
           <select v-model="role">

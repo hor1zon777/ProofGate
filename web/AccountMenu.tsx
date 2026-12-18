@@ -12,25 +12,46 @@ export default defineComponent({
   setup(props, { emit }) {
     const host = ref<HTMLDivElement>()
     let root: ReturnType<typeof createRoot>
+    let menuOpen = false
     onMounted(() => {
       root = createRoot(host.value!)
       watchEffect(() => {
+        const initials = props.name
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((word) => Array.from(word)[0]?.toUpperCase())
+          .join('')
         root.render(
-          <DropdownMenu.Root modal={false}>
+          <DropdownMenu.Root
+            modal={false}
+            onOpenChange={(open) => {
+              menuOpen = open
+            }}
+          >
             <DropdownMenu.Trigger className="account-avatar" aria-label="账户菜单">
-              {Array.from(props.name)[0]?.toUpperCase()}
+              {initials}
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
                 className="account-menu"
                 side="bottom"
                 align="end"
-                sideOffset={10}
+                sideOffset={6}
                 collisionPadding={10}
+                onCloseAutoFocus={(event) => {
+                  // A delayed Escape cleanup must not steal focus from a reopened menu.
+                  if (menuOpen) event.preventDefault()
+                }}
               >
                 <DropdownMenu.Label className="account-label">
-                  <b>{props.name}</b>
-                  <span>{props.email || '未设置邮箱'}</span>
+                  <span className="account-avatar" aria-hidden="true">
+                    {initials}
+                  </span>
+                  <span className="account-name">
+                    <b title={props.name}>{props.name}</b>
+                    <span title={props.email}>{props.email || '未设置邮箱'}</span>
+                  </span>
                 </DropdownMenu.Label>
                 <DropdownMenu.Item onSelect={() => emit('profile')}>
                   <PersonIcon aria-hidden="true" />

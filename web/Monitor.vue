@@ -157,8 +157,8 @@ const resources = computed(() => {
       正在采样
     </div>
     <template v-if="data">
-      <div class="kpis">
-        <div class="kpi card" v-for="card in cards" :key="card.name">
+      <div class="card kpis">
+        <div class="kpi" v-for="card in cards" :key="card.name">
           <span>
             <component :is="card.icon" />
             {{ card.name }}
@@ -179,8 +179,8 @@ const resources = computed(() => {
             <ArrowRight />
           </a>
         </div>
-        <div class="kpis">
-          <div class="kpi card" v-for="d in resources" :key="d.key">
+        <div class="card kpis">
+          <div class="kpi" v-for="d in resources" :key="d.key">
             <span>
               <component :is="d.icon" />
               {{ d.title }}
@@ -188,11 +188,11 @@ const resources = computed(() => {
             <strong>{{ d.label }}</strong>
             <small>{{ d.sub }}</small>
             <svg viewBox="0 0 160 48" class="trace" preserveAspectRatio="none" aria-hidden="true">
-              <path :d="d.path + ' L160 48 L0 48 Z'" fill="#315af111" />
+              <path :d="d.path + ' L160 48 L0 48 Z'" fill="var(--active)" />
               <path
                 :d="d.path"
                 fill="none"
-                stroke="#5476f2"
+                stroke="var(--ring)"
                 stroke-width="1.6"
                 vector-effect="non-scaling-stroke"
               />
@@ -263,13 +263,13 @@ const resources = computed(() => {
   overflow: hidden;
 }
 .success {
-  background: #1bb99b;
+  background: #14b8a6;
 }
 .denied {
-  background: #f4ad4d;
+  background: #f59e0b;
 }
 .failures {
-  background: #e15868;
+  background: #f43f5e;
 }
 .labels {
   font-size: 13px;

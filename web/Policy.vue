@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
+import SectionTabs from './SectionTabs.vue'
 import { draftPrefix, readDraft, clearDraft, mergeDraft, clone, type Draft } from './drafts'
 import { APIError } from './app'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
@@ -415,7 +417,7 @@ function showHistory(record: RecordItem) {
   <div v-if="!site" class="card empty">
     <ShieldCheck />
     <b>请先添加站点</b>
-    <a href="#sites" class="btn">站点管理</a>
+    <a href="#sites" class="btn primary">站点管理</a>
   </div>
   <div v-else class="stack">
     <div v-if="savingError" class="notice danger">本机草稿存储不可用，请先保留修改再离开。</div>
@@ -447,13 +449,17 @@ function showHistory(record: RecordItem) {
       </div>
     </Modal>
     <div class="spread wrap">
-      <div class="segment wrap">
-        <button :class="{ on: tab === 'rules' }" @click="tab = 'rules'">策略配置</button>
-        <button :class="{ on: tab === 'bans' }" @click="tab = 'bans'">封禁名单</button>
-        <button :class="{ on: tab === 'review' }" @click="tab = 'review'">决策复核</button>
-        <button :class="{ on: tab === 'evaluation' }" @click="tab = 'evaluation'">发布评估</button>
-        <button :class="{ on: tab === 'history' }" @click="tab = 'history'">版本历史</button>
-      </div>
+      <SectionTabs
+        label="策略管理"
+        v-model="tab"
+        :items="{
+          rules: '策略配置',
+          bans: '封禁名单',
+          review: '决策复核',
+          evaluation: '发布评估',
+          history: '版本历史',
+        }"
+      />
       <span class="pill" :class="site.active ? 'good' : ''">
         v{{ site.version }} · {{ site.active ? '运行中' : '已停用' }}
       </span>
@@ -544,8 +550,11 @@ function showHistory(record: RecordItem) {
               </select>
               <small>v2 同时减少候选数量。算法对整个动作生效，建议先在测试站点评估。</small>
             </label>
-            <label v-for="[k, label, min, max, hint] in group.fields" :key="k" class="field">
-              {{ scope && override ? label.replace('站点', '动作') : label }}
+            <FormField
+              v-for="[k, label, min, max, hint] in group.fields"
+              :key="k"
+              :label="scope && override ? label.replace('站点', '动作') : label"
+            >
               <input
                 type="number"
                 :min="min"
@@ -555,10 +564,9 @@ function showHistory(record: RecordItem) {
                 v-model.number="rules[k]"
               />
               <small>{{ hint }}</small>
-            </label>
+            </FormField>
             <template v-if="group === groups[0]">
-              <label class="field">
-                移动端时限（毫秒）
+              <FormField label="移动端时限（毫秒）">
                 <input
                   type="number"
                   :disabled="disabled"
@@ -569,9 +577,8 @@ function showHistory(record: RecordItem) {
                   required
                 />
                 <small>仅累计派生计算耗时，排除调度等待和暂停。</small>
-              </label>
-              <label class="field">
-                移动端计算占比（%）
+              </FormField>
+              <FormField label="移动端计算占比（%）">
                 <input
                   type="number"
                   :disabled="disabled"
@@ -582,9 +589,8 @@ function showHistory(record: RecordItem) {
                   required
                 />
                 <small>单线程调度目标，30% 至 100%。</small>
-              </label>
-              <label class="field">
-                桌面时限（毫秒）
+              </FormField>
+              <FormField label="桌面时限（毫秒）">
                 <input
                   type="number"
                   :disabled="disabled"
@@ -595,9 +601,8 @@ function showHistory(record: RecordItem) {
                   required
                 />
                 <small>计算超时后停止，不自动降低难度。</small>
-              </label>
-              <label class="field">
-                算法工作区上限（KiB）
+              </FormField>
+              <FormField label="算法工作区上限（KiB）">
                 <input
                   type="number"
                   :disabled="disabled"
@@ -608,7 +613,7 @@ function showHistory(record: RecordItem) {
                   required
                 />
                 <small>Argon2id 和 Scrypt v2 需要 2048 KiB。WASM 总线性内存上限 4 MiB。</small>
-              </label>
+              </FormField>
               <label class="check-line">
                 <input v-model="rules.lowPower" type="checkbox" :disabled="disabled" />
                 移动端低功耗模式
@@ -737,19 +742,17 @@ function showHistory(record: RecordItem) {
               <option value="subject">匿名业务对象</option>
             </select>
           </label>
-          <label class="field">
-            标识
+          <FormField label="标识">
             <input
               v-model.trim="block.value"
               :placeholder="block.kind === 'ip' ? 'IPv4 或 IPv6 地址' : '接入方提供的匿名标识'"
               required
             />
             <small>仅保存带密钥的摘要，无法还原原始标识。</small>
-          </label>
-          <label class="field">
-            有效时间（分钟）
+          </FormField>
+          <FormField label="有效时间（分钟）">
             <input type="number" v-model.number="block.minutes" min="1" max="525600" required />
-          </label>
+          </FormField>
           <label class="field">
             备注
             <input v-model="block.note" maxlength="80" placeholder="请勿填写个人信息" />
@@ -836,11 +839,12 @@ function showHistory(record: RecordItem) {
 .save-row {
   position: sticky;
   bottom: 12px;
-  background: #fffe;
+  z-index: 1;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 14px 20px;
-  box-shadow: 0 3px 20px #12375c0c;
+  box-shadow: var(--float);
   backdrop-filter: blur(8px);
 }
 .details-list .spread {
@@ -852,6 +856,12 @@ function showHistory(record: RecordItem) {
   .group {
     grid-template-columns: 1fr;
     gap: 23px;
+  }
+}
+@media (max-width: 600px), (max-height: 520px) {
+  .save-row {
+    position: static;
+    padding: 12px;
   }
 }
 </style>

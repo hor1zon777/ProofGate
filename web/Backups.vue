@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
+import SectionTabs from './SectionTabs.vue'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import {
   HardDrive,
@@ -369,10 +371,7 @@ function doNow(action: string, item: Item) {
         }}
       </div>
       <div class="spread wrap">
-        <div class="segment">
-          <button :class="{ on: tab === 'list' }" @click="tab = 'list'">备份历史</button>
-          <button :class="{ on: tab === 'jobs' }" @click="tab = 'jobs'">任务记录</button>
-        </div>
+        <SectionTabs label="备份与任务" v-model="tab" :items="{ list: '备份历史', jobs: '任务记录' }" />
         <span class="mono muted">实例 {{ data.instance }}</span>
       </div>
       <div v-if="tab === 'list'" class="card">
@@ -380,7 +379,7 @@ function doNow(action: string, item: Item) {
           <Archive />
           <b>还没有备份</b>
           <p>手动创建快照，或等待下次计划执行。</p>
-          <button v-if="can('create')" class="btn" @click="open('manual')" :disabled="busy">
+          <button v-if="can('create')" class="btn primary" @click="open('manual')" :disabled="busy">
             创建第一份备份
           </button>
         </div>
@@ -546,10 +545,9 @@ function doNow(action: string, item: Item) {
           ></button>
         </div>
         <div class="form-grid">
-          <label class="field">
-            时区
+          <FormField label="时区">
             <input v-model.trim="plan.zone" placeholder="Asia/Shanghai" required />
-          </label>
+          </FormField>
           <label class="field">
             执行间隔
             <select v-model.number="plan.every">
@@ -564,20 +562,17 @@ function doNow(action: string, item: Item) {
               </option>
             </select>
           </label>
-          <label class="field">
-            最近自动备份保留数
+          <FormField label="最近自动备份保留数">
             <input v-model.number="plan.daily" type="number" min="1" max="60" required />
-          </label>
-          <label class="field">
-            额外保留的周备份数
+          </FormField>
+          <FormField label="额外保留的周备份数">
             <input v-model.number="plan.weekly" type="number" min="0" max="52" required />
-          </label>
+          </FormField>
         </div>
-        <label class="field">
-          在线验证日志保留天数（7 到 30）
+        <FormField label="在线验证日志保留天数（7 到 30）">
           <input type="number" v-model.number="plan.eventDays" min="7" max="30" required />
           <small>缩短后将在下次清理时移除超期事件。业务反馈仍保留 30 天。</small>
-        </label>
+        </FormField>
         <label class="check-line">
           <input type="checkbox" v-model="plan.archiveLogs" />
           清理前按 UTC 月份归档到本机 logs 目录
@@ -602,10 +597,9 @@ function doNow(action: string, item: Item) {
           <Info />
           仅接受当前实例生成的加密包。导入时会先解密校验，不会切换数据库。
         </p>
-        <label class="field">
-          选择 .pcbk 文件（最大 64 GiB）
+        <FormField label="选择 .pcbk 文件（最大 64 GiB）">
           <input type="file" accept=".pcbk" required @change="pick" />
-        </label>
+        </FormField>
       </template>
       <template v-else-if="mode === 'preview' && preview">
         <div class="notice good">
@@ -663,10 +657,9 @@ function doNow(action: string, item: Item) {
             {{ data?.instance }}
             的所有站点数据。恢复前自动创建保护备份。切换期间暂停服务，所有未完成的验证和登录会话将失效。
           </div>
-          <label class="field">
-            输入完整备份编号以确认
+          <FormField label="输入完整备份编号以确认">
             <input v-model.trim="confirm" autocomplete="off" required />
-          </label>
+          </FormField>
         </template>
         <p v-if="mode === 'delete'" class="notice warn">
           将永久删除这份本地备份。最后一份可用备份受到保护，异机副本不受影响。
@@ -717,7 +710,7 @@ function doNow(action: string, item: Item) {
   color: var(--dim);
 }
 .summary h3 svg {
-  color: var(--primary);
+  color: var(--brand);
 }
 .summary strong {
   display: block;
@@ -751,10 +744,6 @@ function doNow(action: string, item: Item) {
   width: 26px;
   height: 28px;
   min-height: 28px;
-}
-input[type='file'] {
-  padding: 7px !important;
-  font-size: 13px !important;
 }
 @media (max-width: 1160px) {
   .summary .pad {

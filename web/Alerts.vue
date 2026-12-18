@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FormField from './FormField.vue'
+import SectionTabs from './SectionTabs.vue'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { BellRing, ShieldCheck, Settings2, Clock3, Check, Info, LoaderCircle } from '@lucide/vue'
 import { api, app, time, errorText, notify } from './app'
@@ -147,10 +149,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="spread wrap">
-        <div class="segment">
-          <button :class="{ on: tab === 'active' }" @click="tab = 'active'">活动告警（{{ count }}）</button>
-          <button :class="{ on: tab === 'past' }" @click="tab = 'past'">恢复记录</button>
-        </div>
+        <SectionTabs
+          label="告警状态"
+          v-model="tab"
+          :items="{ active: '活动告警（' + count + '）', past: '恢复记录' }"
+        />
         <a class="link" href="#monitor">查看实时监控</a>
       </div>
       <section class="card">
@@ -197,8 +200,7 @@ onBeforeUnmount(() => {
         个样本计算。磁盘低于或等于下限时提醒，其余指标达到阈值时提醒。
       </p>
       <div class="form-grid">
-        <label class="field" v-for="(label, k) of labels" :key="k">
-          {{ label }}
+        <FormField v-for="(label, k) of labels" :key="k" :label="label">
           <input
             type="number"
             v-model.number="form[k]"
@@ -207,7 +209,7 @@ onBeforeUnmount(() => {
             required
             :aria-label="label"
           />
-        </label>
+        </FormField>
       </div>
       <div class="notice danger" v-if="error">{{ error }}</div>
       <div class="spread wrap">
@@ -235,7 +237,7 @@ onBeforeUnmount(() => {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: #e2faf2;
+  background: var(--good-bg);
   color: var(--green);
   flex: none;
 }
@@ -244,7 +246,7 @@ onBeforeUnmount(() => {
   height: 23px;
 }
 .warn .icon {
-  background: #fff1db;
+  background: var(--warn-bg);
   color: var(--amber);
 }
 .incident {
