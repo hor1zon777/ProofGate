@@ -4,6 +4,7 @@ services:
       context: .
       args:
         GOPROXY: "${PROOFGATE_GOPROXY:-https://proxy.golang.org,direct}"
+        NPM_REGISTRY: "${PROOFGATE_NPM_REGISTRY:-https://registry.npmjs.org}"
     image: proofgate:local
     network_mode: host
     restart: unless-stopped

@@ -44,13 +44,22 @@ curl -fsS http://127.0.0.1:8787/healthz
 
 预期健康检查返回 `{"ok":true}`。打开 `http://服务器公网IP:8787/` 或已配置的 HTTPS 域名，按[首次初始化](#setup)完成设置。
 
-如果国内服务器在 `go mod download` 阶段连接 `proxy.golang.org` 超时，可在本次构建中改用 [Goproxy.cn](https://goproxy.cn/)：
+如果 `go mod download` 或 `npm ci` 下载超时，可在本次构建中使用国内镜像。也可以只设置超时步骤对应的变量。
 
 ```bash
-PROOFGATE_GOPROXY=https://goproxy.cn,direct docker compose up -d --build
+PROOFGATE_GOPROXY=https://goproxy.cn,direct \
+PROOFGATE_NPM_REGISTRY=https://registry.npmmirror.com \
+docker compose up -d --build
 ```
 
-如需长期使用，在 `compose.yaml` 同级的 `.env` 中添加或更新 `PROOFGATE_GOPROXY=https://goproxy.cn,direct`。该参数只作用于 Go 构建阶段，保留模块校验；未设置时使用 Go 官方代理。不要将凭据写入构建参数。
+如需长期使用，在 `compose.yaml` 同级的 `.env` 中添加或更新以下两行，保留其他配置。
+
+```dotenv
+PROOFGATE_GOPROXY=https://goproxy.cn,direct
+PROOFGATE_NPM_REGISTRY=https://registry.npmmirror.com
+```
+
+这两个参数分别用于 Go 和前端构建，默认使用各自的官方源。依赖完整性校验保持开启。不要将凭据写入构建参数。
 
 [Dockerfile](Dockerfile) 在构建阶段编译前端和 Go 程序，运行阶段使用非 root 用户（UID/GID 10001）。宿主机无需安装 Node.js、Go 或 Rust。
 

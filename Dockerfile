@@ -8,7 +8,8 @@ ENTRYPOINT ["/bin/bash", "/usr/local/bin/docker-updater.sh"]
 FROM node:24-bookworm-slim AS frontend
 WORKDIR /src
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN npm ci --no-audit --no-fund --registry="$NPM_REGISTRY"
 COPY web/ web/
 COPY CHANGELOG.md ./
 COPY examples/ examples/
