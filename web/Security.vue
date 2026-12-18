@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
 import { ShieldCheck, Fingerprint, Monitor, History, TriangleAlert, KeyRound } from '@lucide/vue'
 import { api, notify, time, errorText } from './app'
 import { passkey } from './passkey'
+import { usePageForm } from './pageChanges'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
 const dialog = ref<InstanceType<typeof Modal>>()
@@ -78,11 +80,19 @@ const data = ref<Security>(),
   confirm = ref(''),
   result = ref(''),
   codes = ref<string[]>([])
+const loading = ref(true)
+const settingsForm = usePageForm<NonNullable<Security['settings']>>()
+const { values: settings } = settingsForm
+defineExpose({ leave: settingsForm.leave })
 async function load() {
+  loading.value = true
   try {
-    data.value = await api('security')
+    data.value = await api<Security>('security')
+    settingsForm.load(data.value.settings)
   } catch (e) {
     error.value = errorText(e)
+  } finally {
+    loading.value = false
   }
 }
 function open(action = '', target = '', text = '') {
@@ -106,8 +116,9 @@ async function submit() {
         code: code.value,
         result: result.value,
         confirm: confirm.value,
-        settings: mode.value === 'settings' ? data.value?.settings : undefined,
+        settings: mode.value === 'settings' ? settings.value : undefined,
       })
+      if (mode.value === 'settings') settingsForm.markSaved()
       await otp.value?.showSuccess()
       if (response.codes) {
         codes.value = response.codes
@@ -144,7 +155,10 @@ onMounted(load)
     </div>
   </div>
   <div v-if="error && !mode" class="notice danger">{{ error }}</div>
-  <div v-if="data" class="stack security">
+  <div v-if="loading && !data" aria-busy="true">
+    <LoadingStatus class="empty">正在读取安全设置</LoadingStatus>
+  </div>
+  <div v-if="data" class="stack security" :aria-busy="loading">
     <section class="card pad stack">
       <div class="spread wrap">
         <h2 class="row">
@@ -253,16 +267,16 @@ onMounted(load)
         </button>
       </div>
     </section>
-    <section class="card pad stack" v-if="data.settings">
+    <section class="card pad stack" v-if="settings">
       <h2>管理端访问与审批设置</h2>
       <div class="form-grid">
         <label class="field">
           空闲超时（分钟）
-          <input type="number" min="1" max="1440" v-model.number="data.settings.idle" />
+          <input type="number" min="1" max="1440" v-model.number="settings.idle" />
         </label>
         <label class="field">
           会话上限（小时）
-          <input type="number" min="1" max="168" v-model.number="data.settings.hours" />
+          <input type="number" min="1" max="168" v-model.number="settings.hours" />
         </label>
       </div>
       <label class="field">
@@ -270,16 +284,16 @@ onMounted(load)
         <textarea
           rows="2"
           placeholder="每行一个 CIDR，例如 192.0.2.0/24，留空不限制"
-          v-model.trim="data.settings.networks"
+          v-model.trim="settings.networks"
         />
       </label>
       <p>开启前请在成员与权限中授权独立审批人。开启后修改本页设置也需审批。</p>
       <label class="check-line">
-        <input type="checkbox" v-model="data.settings.restore" />
+        <input type="checkbox" v-model="settings.restore" />
         正式恢复数据库需双人审批
       </label>
       <label class="check-line">
-        <input type="checkbox" v-model="data.settings.members" />
+        <input type="checkbox" v-model="settings.members" />
         邀请成员与启停账户需双人审批
       </label>
       <div><button class="btn primary" @click="open('settings')">保存安全设置</button></div>
@@ -313,7 +327,14 @@ onMounted(load)
       </div>
     </section>
   </div>
-  <Modal ref="dialog" v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
+  <Modal
+    ref="dialog"
+    v-if="mode"
+    :title="titles[mode]"
+    :form-state="mode === 'show' ? undefined : [label, result, confirm, !!code]"
+    :busy="busy"
+    @close="open()"
+  >
     <div v-if="mode === 'show'" class="stack">
       <p class="notice warn">只显示一次，请离线保存。每个恢复码只能使用一次。</p>
       <pre class="info-block">{{ codes.join('\n') }}</pre>
@@ -342,7 +363,7 @@ onMounted(load)
       <OTP ref="otp" :disabled="busy" v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="dialog?.requestDismiss()">取消</button>
         <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
       </div>
     </form>

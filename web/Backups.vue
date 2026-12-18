@@ -2,7 +2,7 @@
 import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import SectionTabs from './SectionTabs.vue'
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import {
   HardDrive,
   CalendarClock,
@@ -18,11 +18,11 @@ import {
   FolderSync,
   CircleAlert,
   History,
-  Check,
   Info,
   LockKeyhole,
 } from '@lucide/vue'
-import { api, response, canBackup as can, time, size, errorText, notify, APIError, app } from './app'
+import { api, response, canBackup as can, time, size, errorText, notify, warn, APIError, app } from './app'
+import LoadingStatus from './LoadingStatus.vue'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
 const dialog = ref<InstanceType<typeof Modal>>()
@@ -131,19 +131,26 @@ const tab = ref('list'),
   confirm = ref(''),
   error = ref(''),
   problem = ref(''),
-  feedback = ref('')
+  pinning = ref('')
 const upload = ref<File>(),
+  loading = ref(true),
   working = ref(false),
   running = ref<Job>()
 const latest = computed(() => data.value?.items.find((v) => v.verified && !v.broken))
-const busy = computed(() => working.value || running.value?.status === 'running')
+const busy = computed(() => !!pinning.value || working.value || running.value?.status === 'running')
 let timer = 0,
-  alive = true
+  alive = true,
+  revision = 0,
+  historyDirty = false
 function schedule() {
   clearTimeout(timer)
   if (alive) timer = window.setTimeout(() => load(), running.value ? 1100 : 30000)
 }
 async function load() {
+  if (pinning.value) return
+  const request = ++revision
+  loading.value = true
+  if (!data.value) problem.value = ''
   try {
     if (running.value?.action === 'restore') {
       const session = await api<{ user: unknown; maintenance?: boolean }>('session')
@@ -157,18 +164,19 @@ async function load() {
       }
     }
     const result = await api<Data>('backups')
-    if (!alive) return
+    if (!alive || request !== revision) return
     data.value = result
     problem.value = ''
+    historyDirty = false
     const j = result.job
     if (j.status === 'running') {
       running.value = j
     } else if (running.value) {
       running.value = undefined
-      if (j.status === 'success') feedback.value = titles[j.action] + '已完成'
+      if (j.status === 'success') notify(titles[j.action] + '已完成')
     }
   } catch (e) {
-    if (!alive) return
+    if (!alive || request !== revision) return
     if (e instanceof APIError && e.code === 'unavailable' && running.value?.action === 'restore') return
     if (e instanceof APIError && e.code === 'unauthorized') {
       notify('数据库已切换，请重新登录')
@@ -176,9 +184,37 @@ async function load() {
     }
     problem.value = errorText(e)
   } finally {
-    schedule()
+    if (request === revision) {
+      loading.value = false
+      schedule()
+    }
   }
 }
+async function togglePin(item: Item) {
+  if (busy.value) return
+  // Ignore any poll that started before this change.
+  revision++
+  loading.value = false
+  clearTimeout(timer)
+  pinning.value = item.id
+  const pinned = !item.pinned
+  try {
+    await api('backups/' + item.id + '/pin', { pinned })
+    if (!alive) return
+    item.pinned = pinned
+    historyDirty = true
+    notify(pinned ? '已标记保留' : '已取消保留')
+  } catch (e) {
+    if (alive) warn(e)
+  } finally {
+    pinning.value = ''
+    if (alive && historyDirty && tab.value === 'jobs') void load()
+    else schedule()
+  }
+}
+watch(tab, (next) => {
+  if (next === 'jobs' && historyDirty) void load()
+})
 onMounted(load)
 onBeforeUnmount(() => {
   alive = false
@@ -187,7 +223,7 @@ onBeforeUnmount(() => {
 function open(next = '', item?: Item) {
   mode.value = next
   current.value = item
-  confirm.value = note.value = code.value = error.value = feedback.value = ''
+  confirm.value = note.value = code.value = error.value = ''
   if (next === 'plan' && data.value) plan.value = { ...data.value.plan }
   if (next !== 'restore') preview.value = undefined
   upload.value = undefined
@@ -255,12 +291,12 @@ async function submit() {
       await load()
       return
     } else {
-      await api(endpoint, { code: code.value, confirm: confirm.value, pinned: !current.value?.pinned })
+      await api(endpoint, { code: code.value, confirm: confirm.value })
       result = action === 'check' ? '备份完整性和外键检查均通过' : titles[action] + '已完成'
     }
     await otp.value?.showSuccess()
     await dialog.value?.close()
-    feedback.value = result
+    if (result) notify(result)
     await load()
   } catch (e) {
     otp.value?.showError(e)
@@ -292,7 +328,15 @@ function doNow(action: string, item: Item) {
       </button>
     </div>
   </div>
-  <div class="stack">
+  <div class="stack" :aria-busy="loading || !!running">
+    <div v-if="!data && loading" class="summary" aria-hidden="true">
+      <section v-for="n in 3" :key="n" class="card pad skeleton">
+        <h3>…</h3>
+        <strong>…</strong>
+        <p>…</p>
+        <p v-if="n === 3">…</p>
+      </section>
+    </div>
     <div v-if="problem" class="notice danger">
       {{ problem }}
       <button class="link" @click="load">重试</button>
@@ -302,10 +346,6 @@ function doNow(action: string, item: Item) {
       {{ running.stage || titles[running.action] }}正在进行中。{{
         running.action === 'restore' ? '服务将进入维护模式，切换完成后需要重新登录。' : '完成后将自动更新。'
       }}
-    </div>
-    <div v-if="feedback" class="notice good" role="status">
-      <Check />
-      {{ feedback }}
     </div>
     <template v-if="data">
       <div class="summary">
@@ -399,7 +439,7 @@ function doNow(action: string, item: Item) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="v in data.items" :key="v.id">
+              <tr v-for="v in data.items" :key="v.id" :aria-busy="pinning === v.id">
                 <td>
                   <b>{{ time(v.created) }}</b>
                   <Pin v-if="v.pinned" class="pin" />
@@ -443,10 +483,12 @@ function doNow(action: string, item: Item) {
                       class="icon-btn flat"
                       :title="v.pinned ? '取消保留' : '标记保留'"
                       :aria-label="v.pinned ? '取消保留' : '标记保留'"
-                      :disabled="busy"
-                      @click="doNow('pin', v)"
+                      type="button"
+                      :aria-disabled="busy"
+                      @click="togglePin(v)"
                     >
-                      <PinOff v-if="v.pinned" />
+                      <LoadingStatus v-if="pinning === v.id" aria-label="正在更新保留状态" />
+                      <PinOff v-else-if="v.pinned" />
                       <Pin v-else />
                     </button>
                     <button
@@ -481,7 +523,8 @@ function doNow(action: string, item: Item) {
           <h2>最近 30 次任务</h2>
           <span class="small muted">独立于业务库保存</span>
         </div>
-        <div v-if="!data.history.length" class="empty">
+        <LoadingStatus v-if="loading && historyDirty" class="empty">正在更新任务记录</LoadingStatus>
+        <div v-else-if="!data.history.length" class="empty">
           <History />
           暂无任务记录
         </div>
@@ -532,6 +575,7 @@ function doNow(action: string, item: Item) {
     v-if="mode"
     :title="titles[mode]"
     :busy="working"
+    :form-state="[mode === 'plan' ? plan : null, note, confirm, !!upload, !!code]"
     :large="mode === 'preview' || mode === 'plan'"
     @close="open()"
   >
@@ -670,13 +714,10 @@ function doNow(action: string, item: Item) {
         </p>
         <OTP ref="otp" :disabled="working" v-model="code" />
       </template>
-      <div class="row muted" v-if="working">
-        <LoaderCircle class="spin" />
-        正在执行{{ titles[mode] }}，请稍候
-      </div>
+      <p v-if="working" class="muted">正在执行{{ titles[mode] }}，请稍候</p>
       <div class="notice danger" v-if="error">{{ error }}</div>
       <div v-if="!working" class="form-actions">
-        <button type="button" class="btn" @click="dialog?.close()">
+        <button type="button" class="btn" @click="dialog?.requestDismiss()">
           {{ error || mode === 'preview' ? '关闭' : '取消' }}
         </button>
         <button

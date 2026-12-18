@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import FormField from './FormField.vue'
 import SectionTabs from './SectionTabs.vue'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { BellRing, ShieldCheck, Settings2, Clock3, Check, Info, LoaderCircle } from '@lucide/vue'
+import { BellRing, ShieldCheck, Settings2, Clock3, Check, Info } from '@lucide/vue'
 import { api, app, time, errorText, notify } from './app'
 import Modal from './Modal.vue'
 const dialog = ref<InstanceType<typeof Modal>>()
@@ -56,7 +57,10 @@ const rows = computed(
 const count = computed(() => data.value?.items.filter((v) => !v.closed).length || 0)
 let timer = 0,
   seq = 0
+const loading = ref(true)
 async function load() {
+  loading.value = true
+  if (!data.value) error.value = ''
   const n = ++seq
   try {
     const result = await api<NonNullable<typeof data.value>>('alerts')
@@ -66,6 +70,8 @@ async function load() {
     error.value = ''
   } catch (e) {
     if (n === seq) error.value = errorText(e)
+  } finally {
+    if (n === seq) loading.value = false
   }
 }
 async function ack(row: Incident) {
@@ -116,15 +122,12 @@ onBeforeUnmount(() => {
       告警阈值
     </button>
   </div>
-  <div class="stack">
+  <div class="stack" :aria-busy="loading || pending">
     <div class="notice danger" v-if="error && !form">
       {{ error }}
       <button class="link" @click="load">重试</button>
     </div>
-    <div class="empty" v-if="!data && !error">
-      <LoaderCircle class="spin" />
-      正在读取告警
-    </div>
+    <LoadingStatus class="empty" v-if="!data && loading">正在读取告警</LoadingStatus>
     <template v-if="data">
       <div class="card banner row" :class="{ warn: data.count > 0 }">
         <span class="icon">
@@ -195,7 +198,15 @@ onBeforeUnmount(() => {
       </div>
     </template>
   </div>
-  <Modal ref="dialog" v-if="form && data" title="告警阈值" large :busy="pending" @close="form = undefined">
+  <Modal
+    ref="dialog"
+    v-if="form && data"
+    title="告警阈值"
+    :form-state="form"
+    large
+    :busy="pending"
+    @close="form = undefined"
+  >
     <form class="stack" @submit.prevent="save">
       <p class="small">
         流量和错误按近 60 秒累计，耗时按近 10 分钟每类接口最后 1,024
@@ -217,7 +228,7 @@ onBeforeUnmount(() => {
       <div class="spread wrap">
         <button class="link" type="button" @click="form = { ...data.defaults }">恢复默认值</button>
         <div class="tools">
-          <button type="button" class="btn" @click="dialog?.close()">取消</button>
+          <button type="button" class="btn" @click="dialog?.requestDismiss()">取消</button>
           <button class="btn primary" :disabled="pending">保存阈值</button>
         </div>
       </div>

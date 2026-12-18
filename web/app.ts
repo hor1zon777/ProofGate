@@ -1,4 +1,5 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, type InjectionKey } from 'vue'
+export const confirmDiscard: InjectionKey<() => Promise<boolean>> = Symbol('confirmDiscard')
 export type Role = 'owner' | 'operator' | 'reader' | 'key' | 'backup'
 export interface User {
   id: string
@@ -221,11 +222,8 @@ export function errorText(e: unknown) {
   return e instanceof APIError ? e.message : '网络或服务异常，请稍后重试'
 }
 export const toast = ref<{ text: string; type: string } | null>(null)
-let timer = 0
 export function notify(text: string, type = 'good') {
-  clearTimeout(timer)
   toast.value = { text, type }
-  timer = window.setTimeout(() => (toast.value = null), 3600)
 }
 export function warn(e: unknown) {
   notify(errorText(e), 'danger')

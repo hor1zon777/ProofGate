@@ -1,10 +1,21 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import SectionTabs from './SectionTabs.vue'
-import { draftPrefix, readDraft, clearDraft, mergeDraft, clone, type Draft } from './drafts'
+import {
+  budgetDefaults,
+  policySnapshot,
+  draftPrefix,
+  readDraft,
+  clearDraft,
+  mergeDraft,
+  clone,
+  type Draft,
+} from './drafts'
 import { APIError } from './app'
 import { computed, ref, watch } from 'vue'
+import { useBeforeUnload } from './pageChanges'
 import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
 import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
 import OTP from './OTP.vue'
@@ -33,7 +44,7 @@ const siteChoice = computed({
   set: async (id: string) => {
     if (id === selected.value || requestedSite.value) return
     requestedSite.value = id
-    if (await leave('切换站点')) app.selected = id
+    if (await leave()) app.selected = id
     requestedSite.value = ''
   },
 })
@@ -116,6 +127,16 @@ const rules = computed({
   },
 })
 const disabled = computed(() => !canEdit.value || (!!scope.value && !override.value))
+function budgetField(key: keyof typeof budgetDefaults) {
+  return computed({
+    get: () => rules.value[key] ?? budgetDefaults[key],
+    set: (value: number) => (rules.value[key] = value),
+  })
+}
+const mobileBudget = budgetField('mobileBudget')
+const mobileDuty = budgetField('mobileDuty')
+const desktopBudget = budgetField('desktopBudget')
+const memoryKiB = budgetField('memoryKiB')
 const template = ref('')
 const templateNames: Record<string, string> = {
   login: '登录',
@@ -206,10 +227,10 @@ const tab = ref('rules'),
   pending = ref(false),
   error = ref(''),
   detail = ref<RecordItem>()
-const block = ref({ kind: 'ip', value: '', minutes: 60, note: '' })
-const changed = computed(
-  () => draft.value && JSON.stringify(draft.value) !== JSON.stringify(site.value?.policy),
-)
+const emptyBlock = { kind: 'ip', value: '', minutes: 60, note: '' }
+const block = ref({ ...emptyBlock })
+const published = computed(() => site.value && policySnapshot(site.value.policy))
+const changed = computed(() => !!draft.value && policySnapshot(draft.value) !== published.value)
 let prefix = ''
 const base = ref<Draft>(),
   saved = ref<Draft>(),
@@ -234,18 +255,23 @@ function save() {
     savingError.value = true
   }
 }
-async function leave(action: '切换站点' | '刷新数据' | '离开风控策略') {
+useBeforeUnload(() => changed.value && !saved.value)
+async function leave() {
   if (!changed.value || saved.value) return true
   save()
   if (!confirmation.value) return false
-  return confirmation.value.ask({
-    title: action + '？',
+  const accepted = await confirmation.value.ask({
+    title: '放弃修改？',
     message: savingError.value
-      ? '当前标签页无法保存草稿。继续操作将丢失未发布的修改。'
-      : '“' + site.value?.name + '”的策略草稿已保存在当前标签页，返回时可以继续编辑。',
-    action: savingError.value ? '放弃修改并继续' : action,
+      ? '当前标签页无法保存草稿。放弃后，未发布的策略修改将丢失。'
+      : '“' + site.value?.name + '”的策略尚未发布。放弃修改将清除当前草稿，也可以保留草稿稍后继续编辑。',
+    cancel: '继续编辑',
+    action: savingError.value ? '放弃修改' : '保留草稿并继续',
+    discard: savingError.value ? undefined : () => reset(),
     destructive: savingError.value,
   })
+  if (accepted && savingError.value) reset()
+  return accepted
 }
 defineExpose({ leave })
 function reset(restore = false) {
@@ -293,9 +319,11 @@ const publishScope = computed(() => {
     }
   })
 })
+const loading = ref(false)
 async function load() {
   const id = selected.value
   if (!id) return
+  loading.value = true
   try {
     const [v, b] = await Promise.all([
       api<RecordItem[]>('sites/' + id + '/history'),
@@ -307,6 +335,8 @@ async function load() {
     }
   } catch (e) {
     warn(e)
+  } finally {
+    if (id === selected.value) loading.value = false
   }
 }
 watch(
@@ -338,6 +368,7 @@ function candidate() {
   return p
 }
 function open(m: string) {
+  if (modal.value === 'ban') block.value = { ...emptyBlock }
   code.value = ''
   error.value = ''
   modal.value = m
@@ -366,7 +397,6 @@ async function commit() {
     if (modal.value === 'ban') {
       await api('bans', { ...block.value, site: s.id })
       await dialog.value?.close()
-      block.value = { kind: 'ip', value: '', minutes: 60, note: '' }
       notify('封禁已生效')
     } else {
       if (!estimate.value || saved.value) return
@@ -438,7 +468,14 @@ function showHistory(record: RecordItem) {
   </div>
   <div v-else class="stack">
     <div v-if="savingError" class="notice danger">无法保存草稿。刷新或关闭标签页将丢失修改，请先备份。</div>
-    <Modal ref="mergeDialog" v-if="saved && merged" title="合并策略草稿" large @close="deferMerge">
+    <Modal
+      ref="mergeDialog"
+      v-if="saved && merged"
+      title="合并策略草稿"
+      :form-state="choices"
+      large
+      @close="deferMerge"
+    >
       <div class="stack">
         <p>
           草稿基于 v{{ saved.version }}，线上已更新到 v{{
@@ -471,6 +508,7 @@ function showHistory(record: RecordItem) {
       <SectionTabs
         label="策略管理"
         v-model="tab"
+        :before-change="tab === 'rules' ? leave : undefined"
         :items="{
           rules: '策略配置',
           bans: '封禁名单',
@@ -589,8 +627,7 @@ function showHistory(record: RecordItem) {
                 <input
                   type="number"
                   :disabled="disabled"
-                  :value="rules.mobileBudget || 4000"
-                  @change="rules.mobileBudget = Number(($event.target as HTMLInputElement).value)"
+                  v-model.number="mobileBudget"
                   min="1000"
                   max="5000"
                   required
@@ -601,8 +638,7 @@ function showHistory(record: RecordItem) {
                 <input
                   type="number"
                   :disabled="disabled"
-                  :value="rules.mobileDuty || 70"
-                  @change="rules.mobileDuty = Number(($event.target as HTMLInputElement).value)"
+                  v-model.number="mobileDuty"
                   min="30"
                   max="100"
                   required
@@ -613,8 +649,7 @@ function showHistory(record: RecordItem) {
                 <input
                   type="number"
                   :disabled="disabled"
-                  :value="rules.desktopBudget || 5000"
-                  @change="rules.desktopBudget = Number(($event.target as HTMLInputElement).value)"
+                  v-model.number="desktopBudget"
                   min="1000"
                   max="5000"
                   required
@@ -625,8 +660,7 @@ function showHistory(record: RecordItem) {
                 <input
                   type="number"
                   :disabled="disabled"
-                  :value="rules.memoryKiB || 2048"
-                  @change="rules.memoryKiB = Number(($event.target as HTMLInputElement).value)"
+                  v-model.number="memoryKiB"
                   min="1024"
                   max="2048"
                   required
@@ -670,7 +704,7 @@ function showHistory(record: RecordItem) {
       :draft="draft"
       @close="open('')"
     />
-    <section class="card" v-if="tab === 'bans'">
+    <section class="card" v-if="tab === 'bans'" :aria-busy="loading">
       <div class="card-head">
         <h2>生效中的封禁</h2>
         <button v-if="canEdit" class="btn primary" @click="open('ban')">
@@ -678,7 +712,8 @@ function showHistory(record: RecordItem) {
           添加封禁
         </button>
       </div>
-      <div class="empty" v-if="!bans.length">
+      <LoadingStatus v-if="loading" class="empty">正在读取封禁名单</LoadingStatus>
+      <div class="empty" v-else-if="!bans.length">
         <Ban />
         暂无封禁记录
       </div>
@@ -707,7 +742,7 @@ function showHistory(record: RecordItem) {
         </table>
       </div>
     </section>
-    <section class="card" v-if="tab === 'history'">
+    <section class="card" v-if="tab === 'history'" :aria-busy="loading">
       <div class="card-head">
         <h2 class="row">
           <History />
@@ -715,7 +750,8 @@ function showHistory(record: RecordItem) {
         </h2>
         <span class="small muted">最近 100 个版本</span>
       </div>
-      <div class="table-wrap">
+      <LoadingStatus v-if="loading" class="empty">正在读取版本历史</LoadingStatus>
+      <div v-else class="table-wrap">
         <table>
           <thead>
             <tr>
@@ -750,6 +786,7 @@ function showHistory(record: RecordItem) {
         modal === 'ban' ? '添加封禁' : modal === 'history' ? '策略版本 v' + detail?.version : '发布新策略'
       "
       :busy="pending"
+      :form-state="modal === 'ban' ? block : [!!code]"
       @close="open('')"
     >
       <form @submit.prevent="commit" class="stack">
@@ -789,6 +826,7 @@ function showHistory(record: RecordItem) {
           </div>
           <div
             v-if="canEdit && (modal === 'publish' || detail?.version !== site.version)"
+            :aria-busy="!estimate && !error"
             class="info-block"
           >
             <b>生效范围</b>
@@ -814,7 +852,7 @@ function showHistory(record: RecordItem) {
                 {{ estimate.hard }} 条、计算耗时、用户行为及费用。
               </p>
             </template>
-            <p v-else-if="!error">正在回放历史决策…</p>
+            <LoadingStatus v-else-if="!error">正在回放历史决策</LoadingStatus>
           </div>
           <OTP
             ref="otp"
@@ -829,7 +867,9 @@ function showHistory(record: RecordItem) {
         </template>
         <div v-if="error" class="notice danger">{{ error }}</div>
         <div class="form-actions">
-          <button class="btn" type="button" :disabled="pending" @click="dialog?.close()">关闭</button>
+          <button class="btn" type="button" :disabled="pending" @click="dialog?.requestDismiss()">
+            关闭
+          </button>
           <button
             v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)"
             class="btn primary"

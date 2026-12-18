@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import { ref, watch } from 'vue'
 import { ListChecks, RefreshCw } from '@lucide/vue'
@@ -35,9 +36,11 @@ const rows = ref<Row[]>([]),
   flow = ref(''),
   error = ref(''),
   pending = ref(false)
+const loading = ref(false)
 let seq = 0
 async function load() {
   const n = ++seq
+  loading.value = true
   error.value = ''
   const q = new URLSearchParams({ action: action.value, effect: effect.value, flow: flow.value })
   try {
@@ -45,6 +48,8 @@ async function load() {
     if (n === seq) rows.value = items
   } catch (e) {
     if (n === seq) error.value = errorText(e)
+  } finally {
+    if (n === seq) loading.value = false
   }
 }
 watch([action, effect], load, { immediate: true })
@@ -79,7 +84,7 @@ const labels: Record<string, string> = {
 }
 </script>
 <template>
-  <section class="card">
+  <section class="card" :aria-busy="loading">
     <div class="card-head">
       <h2>决策复核</h2>
       <span class="small muted">最近 30 天内最新 100 条匹配记录</span>
@@ -100,7 +105,8 @@ const labels: Record<string, string> = {
       </button>
     </div>
     <div v-if="error" class="notice danger">{{ error }}</div>
-    <div v-if="!rows.length" class="empty">
+    <LoadingStatus v-else-if="loading" class="empty">正在读取决策记录</LoadingStatus>
+    <div v-else-if="!rows.length" class="empty">
       <ListChecks />
       暂无匹配的决策记录
     </div>

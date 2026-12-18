@@ -1,10 +1,20 @@
 @import './select.css';
 
-body:has(dialog[open], .console aside.open) {
+/* Keep the notification in its own row at the viewport edge, clear of sticky actions. */
+#app {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100dvh;
+}
+#app > :is(.console, .login-page, .boot) {
+  min-height: 0;
+  overflow: auto;
+}
+#app > .console:has(dialog[open], aside.open) {
   overflow: hidden;
 }
 .boot {
-  min-height: 100dvh;
   display: grid;
   place-items: center;
   color: var(--primary);
@@ -56,8 +66,7 @@ body:has(dialog[open], .console aside.open) {
   letter-spacing: 0.04em;
 }
 .console nav a,
-.side-bottom > a,
-.side-bottom > button {
+.side-bottom > a {
   display: flex;
   align-items: center;
   gap: 13px;
@@ -74,14 +83,12 @@ body:has(dialog[open], .console aside.open) {
   width: 100%;
 }
 .console nav a svg,
-.side-bottom > a svg,
-.side-bottom > button svg {
+.side-bottom > a svg {
   width: 18px;
   height: 18px;
 }
 .console nav a:hover,
-.side-bottom > a:hover,
-.side-bottom > button:hover {
+.side-bottom > a:hover {
   background: var(--canvas);
   color: var(--fg);
   text-decoration: none;
@@ -341,6 +348,31 @@ body:has(dialog[open], .console aside.open) {
 }
 .pad {
   padding: 23px;
+}
+.skeleton > * {
+  position: relative;
+  visibility: hidden;
+  min-width: 100%;
+}
+.skeleton > *::before {
+  content: '';
+  visibility: visible;
+  position: absolute;
+  inset: 20% 28% 20% 0;
+  border-radius: 5px;
+  background: var(--line);
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+.skeleton > :first-child::before {
+  right: 55%;
+}
+.skeleton > strong::before {
+  right: 35%;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.45;
+  }
 }
 .dashboard-grid {
   display: grid;
@@ -640,9 +672,12 @@ dialog[open].closing {
   }
 }
 dialog::backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
   background: rgb(2 6 23 / 50%);
   backdrop-filter: blur(2px);
-  animation: appear var(--fast) ease-out;
+  animation: appear var(--settle) var(--ease-out);
 }
 dialog.closing::backdrop {
   animation: backdrop-out var(--fast) ease-in forwards;
@@ -677,12 +712,14 @@ dialog .form-actions > .btn:not(.primary, .destructive, .danger) {
 dialog .form-actions > .btn:not(.primary, .destructive, .danger):hover:enabled {
   background: var(--inset);
 }
+.toast-region {
+  justify-self: end;
+  max-height: 35dvh;
+  overflow: auto;
+}
 .toast {
-  position: fixed;
-  z-index: 50;
-  right: 20px;
-  bottom: max(20px, env(safe-area-inset-bottom));
-  box-shadow: var(--float);
+  margin: 10px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 16px;
+  box-shadow: var(--shadow);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -694,7 +731,7 @@ dialog .form-actions > .btn:not(.primary, .destructive, .danger):hover:enabled {
   background: var(--surface);
   border-radius: 11px;
   width: max-content;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(420px, calc(100vw - 16px - max(16px, env(safe-area-inset-right))));
   overflow-wrap: anywhere;
 }
 .toast > svg {
@@ -921,9 +958,6 @@ dialog .form-actions > .btn:not(.primary, .destructive, .danger):hover:enabled {
   }
 }
 @media (max-width: 600px) {
-  .toast {
-    right: 16px;
-  }
   .console {
     --gutter: 15px;
   }
@@ -1024,8 +1058,7 @@ dialog .form-actions > .btn:not(.primary, .destructive, .danger):hover:enabled {
 }
 @media (max-height: 880px) {
   .console nav a,
-  .side-bottom > a,
-  .side-bottom > button {
+  .side-bottom > a {
     height: 37px;
     margin: 2px 0;
   }

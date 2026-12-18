@@ -267,7 +267,16 @@ async function saveKey() {
     <KeyList :site="inspect.id" />
   </Modal>
   <Appearance v-if="branded" :site="branded" @close="branded = undefined" />
-  <Modal ref="dialog" v-if="mode" :title="labels[mode]" :busy="busy" @close="open('')">
+  <Modal
+    ref="dialog"
+    v-if="mode"
+    :title="labels[mode]"
+    :form-state="
+      mode === 'secret' ? undefined : [form, starts, overlap, days, [...permissions].sort(), !!code]
+    "
+    :busy="busy"
+    @close="open('')"
+  >
     <form @submit.prevent="submit" v-if="mode !== 'secret'" class="stack">
       <template v-if="mode === 'create' || mode === 'edit'">
         <FormField label="站点名称">
@@ -343,7 +352,7 @@ async function saveKey() {
       </template>
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button class="btn" type="button" :disabled="busy" @click="dialog?.close()">取消</button>
+        <button class="btn" type="button" :disabled="busy" @click="dialog?.requestDismiss()">取消</button>
         <button
           :class="['btn', mode === 'revoke' ? 'destructive' : 'primary']"
           :disabled="busy || (mode === 'key' && !permissions.length)"

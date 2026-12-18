@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KpiSkeleton from './KpiSkeleton.vue'
 import AdminSelect from './AdminSelect.vue'
 import FilterPopover from './FilterPopover.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
@@ -10,7 +11,6 @@ import {
   Timer,
   ShieldAlert,
   BadgeCheck,
-  LoaderCircle,
   ChartNoAxesColumn,
   ExternalLink,
 } from '@lucide/vue'
@@ -92,7 +92,10 @@ const rules = computed(() => {
 })
 let request = 0,
   interval = 0
+const loading = ref(true)
 async function load() {
+  loading.value = true
+  if (!data.value) error.value = ''
   const seq = ++request
   const q = new URLSearchParams({
     hours: hours.value.toString(),
@@ -140,6 +143,8 @@ async function load() {
     }
   } catch (e) {
     if (seq === request) error.value = errorText(e)
+  } finally {
+    if (seq === request) loading.value = false
   }
 }
 watch(
@@ -205,15 +210,12 @@ function resetFilters() {
       </FilterPopover>
     </div>
   </div>
-  <div class="dashboard-grid">
+  <div class="dashboard-grid" :aria-busy="loading">
     <div v-if="error" class="notice danger">
       {{ error }}
       <button class="link" @click="load">重试</button>
     </div>
-    <div v-if="!data && !error" class="empty">
-      <LoaderCircle class="spin" />
-      正在读取统计
-    </div>
+    <KpiSkeleton v-if="!data && loading" />
     <template v-if="data">
       <div class="card kpis">
         <article class="stat" v-for="item in cards" :key="item.name">

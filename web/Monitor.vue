@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KpiSkeleton from './KpiSkeleton.vue'
 import AdminSelect from './AdminSelect.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
@@ -13,7 +14,6 @@ import {
   HardDrive,
   MemoryStick,
   Activity,
-  LoaderCircle,
   ArrowRight,
 } from '@lucide/vue'
 import { app, api, owner, errorText, size, time } from './app'
@@ -49,7 +49,10 @@ const data = ref<Result>(),
   error = ref('')
 let tick = 0,
   seq = 0
+const loading = ref(true)
 async function load() {
+  loading.value = true
+  if (!data.value) error.value = ''
   const n = ++seq
   try {
     const body = await api<Result>('monitor?site=' + app.selected)
@@ -59,6 +62,8 @@ async function load() {
     }
   } catch (e) {
     if (n === seq) error.value = errorText(e)
+  } finally {
+    if (n === seq) loading.value = false
   }
 }
 watch(() => app.selected, load)
@@ -151,12 +156,9 @@ const resources = computed(() => {
       </button>
     </div>
   </div>
-  <div class="stack">
+  <div class="stack" :aria-busy="loading">
     <div class="notice danger" v-if="error || data?.monitorError">{{ error || data?.monitorError }}</div>
-    <div class="empty" v-if="!data && !error">
-      <LoaderCircle class="spin" />
-      正在采样
-    </div>
+    <KpiSkeleton v-if="!data && loading" />
     <template v-if="data">
       <div class="card kpis">
         <div class="kpi" v-for="card in cards" :key="card.name">

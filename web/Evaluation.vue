@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import { onMounted, ref } from 'vue'
 import { api, time, errorText, type Site } from './app'
 type Metrics = {
@@ -59,7 +60,7 @@ onMounted(async () => {
 })
 </script>
 <template>
-  <section class="card">
+  <section class="card" :aria-busy="!rows && !error">
     <div class="card-head">
       <h2>{{ analysis ? '过观察期 · 回滚依据' : '发布后实际结果' }}</h2>
     </div>
@@ -77,6 +78,7 @@ onMounted(async () => {
       —。
     </p>
     <p v-if="error" class="notice danger">{{ error }}</p>
+    <LoadingStatus v-else-if="!rows" class="empty">正在读取评估结果</LoadingStatus>
     <div v-else class="table-wrap">
       <table>
         <thead>

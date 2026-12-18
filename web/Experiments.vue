@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import { ref, watch, computed } from 'vue'
 import Evaluation from './Evaluation.vue'
@@ -174,7 +175,7 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value, 
     />
     <p v-else class="card pad">请选择站点查看回滚依据。</p>
   </template>
-  <section v-else class="card pad stack">
+  <section v-else class="card pad stack" :aria-busy="pending">
     <div class="spread wrap">
       <h2>风控对照实验</h2>
       <AdminSelect v-model="split" aria-label="对照方式">
@@ -182,7 +183,7 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value, 
         <option value="rollout">同版本灰度对照</option>
       </AdminSelect>
     </div>
-    <p v-if="pending" class="small">正在汇总决策与业务反馈…</p>
+    <LoadingStatus v-if="pending" class="small">正在汇总决策与业务反馈</LoadingStatus>
     <p v-if="error" class="notice danger">{{ error }}</p>
     <template v-if="report">
       <p class="small">

@@ -55,8 +55,15 @@ async function submit() {
 }
 </script>
 <template>
-  <Modal ref="dialog" title="组件外观" :busy="busy" @close="emit('close')">
-    <div v-if="!loaded" class="notice">{{ error || '正在读取站点配置…' }}</div>
+  <Modal
+    ref="dialog"
+    title="组件外观"
+    :form-state="loaded ? value : undefined"
+    :busy="busy"
+    @close="emit('close')"
+  >
+    <p v-if="!loaded && busy" class="notice">正在读取站点配置</p>
+    <div v-else-if="!loaded" class="notice danger">{{ error }}</div>
     <form v-else class="stack" @submit.prevent="submit">
       <div class="spread wrap">
         <strong>{{ site.name }}</strong>
@@ -124,7 +131,7 @@ async function submit() {
       </div>
       <p v-if="error" role="alert" class="notice danger">{{ error }}</p>
       <div class="form-actions">
-        <button type="button" class="btn" @click="dialog?.close()">取消</button>
+        <button type="button" class="btn" @click="dialog?.requestDismiss()">取消</button>
         <button class="btn primary" :disabled="!loaded || busy">保存外观</button>
       </div>
     </form>

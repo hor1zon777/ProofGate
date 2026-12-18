@@ -73,19 +73,28 @@ try {
   const page = (screen = await context.newPage())
   page.setDefaultTimeout(9000)
   page.on('pageerror', (e) => errors.push(e.message))
+  let unloadDecision
   page.on('dialog', async (d) => {
+    if (d.type() === 'beforeunload' && unloadDecision) {
+      const decision = unloadDecision
+      unloadDecision = undefined
+      await d[decision]()
+      return
+    }
     errors.push('Unexpected browser dialog: ' + d.type())
     await d.dismiss()
   })
+  let expectPinFailure = false
   let expectDeniedLogin = false
   let expectInvalidOTP = false
   page.on('console', (msg) => {
     if (
       expectInvalidOTP &&
-      msg.location().url === origin + '/api/security/codes' &&
+      ['codes', 'settings'].some((action) => msg.location().url === origin + '/api/security/' + action) &&
       msg.text().includes('400')
     )
       return
+    if (expectPinFailure && msg.location().url.endsWith('/pin') && msg.text().includes('409')) return
     if (expectDeniedLogin && msg.location().url === origin + '/api/login' && msg.text().includes('401'))
       return
     if (msg.type() === 'error') errors.push(msg.text().slice(0, 200))
@@ -198,6 +207,7 @@ try {
   assert.equal(await accountMenu.locator('.account-avatar').innerText(), await avatar.innerText())
   assert.deepEqual(await accountMenu.getByRole('menuitem').allTextContents(), [
     '个人资料',
+    '修改密码',
     '设置',
     '退出登录',
   ])
@@ -205,17 +215,73 @@ try {
   await accountMenu.getByText('未设置邮箱').waitFor()
   await menuItem('个人资料').click()
   const profile = page.getByRole('dialog', { name: '个人资料' })
+  const discard = page.getByRole('dialog', { name: '放弃修改？' })
   await profile.getByLabel('姓名').fill('林悦')
   await profile.getByLabel('电子邮件').fill('lin@example.com')
+  await page.keyboard.press('Escape')
+  await discard.waitFor()
+  assert.ok(await button('继续编辑').evaluate((el) => document.activeElement === el))
+  await page.keyboard.press('Escape')
+  await discard.waitFor({ state: 'detached' })
+  assert.equal(await profile.getByLabel('电子邮件').inputValue(), 'lin@example.com')
+  await page.mouse.click(8, 8)
+  await click('继续编辑')
+  assert.equal(await profile.getByLabel('姓名').inputValue(), '林悦')
+  await profile.getByRole('button', { name: '关闭', exact: true }).click()
+  await discard.getByRole('button', { name: '关闭', exact: true }).click()
+  await discard.waitFor({ state: 'detached' })
+  assert.equal(await profile.getByLabel('电子邮件').inputValue(), 'lin@example.com')
+  await click('取消')
+  await click('继续编辑')
+  assert.equal(await profile.getByLabel('姓名').inputValue(), '林悦')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await checkDialogExit(page.locator('dialog'), () => click('保存资料'))
-  const changePassword = button('修改密码')
+  await page.getByRole('status').getByText('个人资料已保存').waitFor()
+  assert.equal(await page.locator('aside').getByText('修改密码').count(), 0)
+  const changePassword = menuItem('修改密码')
+  await avatar.click()
   await changePassword.click()
+  const passwordDialog = page.getByRole('dialog', { name: '修改密码' })
+  assert.ok(
+    await passwordDialog.evaluate((el) => {
+      const shade = getComputedStyle(el, '::backdrop')
+      return (
+        shade.pointerEvents === 'auto' && shade.animationDuration === getComputedStyle(el).animationDuration
+      )
+    }),
+  )
   await checkDialogExit(page.locator('dialog'), async () => {
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
   })
-  assert.ok(await changePassword.evaluate((el) => el === document.activeElement))
+  assert.ok(await avatar.evaluate((el) => el === document.activeElement))
+  await avatar.click()
+  await changePassword.click()
+  await passwordDialog.getByRole('heading').click()
+  const surface = await passwordDialog.boundingBox()
+  const edge = surface.y + surface.height / 2
+  // The border and the scrim both report the dialog as their event target.
+  await page.mouse.click(surface.x + 0.5, edge)
+  await page.mouse.move(surface.x + 10, edge)
+  await page.mouse.down()
+  await page.mouse.move(surface.x - 30, edge)
+  await page.mouse.up()
+  assert.ok(await passwordDialog.evaluate((el) => el.open && !el.inert))
+  const sitesLink = await page.locator('aside a[href="#sites"]').boundingBox()
+  await checkDialogExit(passwordDialog, () => page.mouse.click(sitesLink.x + 10, sitesLink.y + 10))
+  assert.equal(new URL(page.url()).hash, '#dashboard')
+  assert.ok(await avatar.evaluate((el) => el === document.activeElement))
+  await avatar.click()
+  await changePassword.click()
+  const newPassword = passwordDialog.getByLabel('新密码', { exact: true })
+  await newPassword.fill('unsaved')
+  await page.mouse.click(8, 8)
+  await discard.waitFor()
+  await checkDialogExit(discard, () => page.mouse.click(8, 8))
+  assert.equal(await newPassword.inputValue(), 'unsaved')
+  await newPassword.fill('')
+  await checkDialogExit(passwordDialog, () => page.keyboard.press('Escape'))
+  await avatar.click()
   await changePassword.click()
   await click('取消')
   await page.locator('dialog').waitFor({ state: 'detached' })
@@ -241,6 +307,42 @@ try {
   await menuItem('设置').click()
   await page.waitForURL((url) => url.hash === '#security')
   await page.getByRole('heading', { name: '安全中心', exact: true }).waitFor()
+  const idle = page.getByLabel('空闲超时（分钟）')
+  const initialIdle = await idle.inputValue()
+  const editedIdle = initialIdle === '50' ? '60' : '50'
+  await idle.fill(editedIdle)
+  await nav('数据总览')
+  await click('继续编辑')
+  await page.waitForURL((url) => url.hash === '#security')
+  assert.equal(await idle.inputValue(), editedIdle)
+  await click('刷新数据')
+  await click('继续编辑')
+  assert.equal(await idle.inputValue(), editedIdle)
+  unloadDecision = 'dismiss'
+  const unloadPrompt = page.waitForEvent('dialog')
+  await page.evaluate(() => window.setTimeout(() => location.reload(), 0))
+  assert.equal((await unloadPrompt).type(), 'beforeunload')
+  assert.equal(unloadDecision, undefined)
+  assert.equal(await idle.inputValue(), editedIdle)
+  unloadDecision = 'accept'
+  await page.reload()
+  assert.equal(unloadDecision, undefined)
+  assert.equal(await idle.inputValue(), initialIdle)
+  await idle.fill(editedIdle)
+  await click('刷新数据')
+  const refreshed = page.waitForResponse(origin + '/api/security')
+  await click('放弃修改')
+  await refreshed
+  await page.locator('.security').waitFor()
+  assert.equal(await idle.inputValue(), initialIdle)
+  const approval = page.getByLabel('正式恢复数据库需双人审批')
+  await approval.check()
+  await nav('数据总览')
+  await click('放弃修改')
+  await page.locator('.trend canvas').waitFor()
+  await nav('安全中心')
+  assert.ok(!(await approval.isChecked()))
+  await idle.fill(editedIdle)
   await click('生成恢复码')
   const dialog = page.getByRole('dialog')
   await dialog.locator('.otp-row input').focus()
@@ -299,6 +401,52 @@ try {
     await dialog.getByLabel('一次性恢复码', { exact: true }).fill(codes.pop())
   }
   await click('已保存恢复码')
+  assert.equal(await idle.inputValue(), editedIdle)
+  // Exercise save failures and success without spending more of the test account's recovery codes.
+  await click('保存安全设置')
+  expectInvalidOTP = true
+  await page.route(
+    '**/api/security/settings',
+    (route) => route.fulfill({ status: 400, json: { code: 'invalid_code', message: '设置未保存' } }),
+    { times: 1 },
+  )
+  await adminOTP.fill('123456')
+  await click('确认保存安全设置')
+  await text('设置未保存')
+  expectInvalidOTP = false
+  await click('取消')
+  await nav('数据总览')
+  await click('继续编辑')
+  assert.equal(await idle.inputValue(), editedIdle)
+  await page.route(
+    '**/api/security/settings',
+    (route) => {
+      assert.equal(route.request().postDataJSON().settings.idle, Number(editedIdle))
+      return route.fulfill({ json: {} })
+    },
+    { times: 1 },
+  )
+  await page.route(
+    '**/api/security',
+    async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      json.settings.idle = Number(editedIdle)
+      await route.fulfill({ response, json })
+    },
+    { times: 1 },
+  )
+  await click('保存安全设置')
+  await adminOTP.fill('123456')
+  const settingsReload = page.waitForResponse(origin + '/api/security')
+  await click('确认保存安全设置')
+  await settingsReload
+  assert.equal(await idle.inputValue(), editedIdle)
+  await nav('数据总览')
+  await page.locator('.trend canvas').waitFor()
+  await nav('安全中心')
+  await idle.waitFor()
+  console.log('PASS settings, navigation, data refresh, native reload, unrelated actions and save results')
   const cdp = await context.newCDPSession(page)
   await cdp.send('WebAuthn.enable')
   const authenticator = async () =>
@@ -517,7 +665,25 @@ try {
   await list.waitFor({ state: 'hidden' })
   assert.equal(await combo('基准时间').innerText(), '23:00')
   assert.equal(await phone.locator('dialog select').last().inputValue(), '23')
-  await checkDialogExit(phone.locator('dialog'), () => phone.keyboard.press('Escape'))
+  const planDialog = phone.locator('dialog[aria-label="自动备份计划"]')
+  const phoneDiscard = phone.getByRole('dialog', { name: '放弃修改？' })
+  await phone.keyboard.press('Escape')
+  await phoneDiscard.getByRole('button', { name: '继续编辑' }).tap()
+  await phoneDiscard.waitFor({ state: 'detached' })
+  assert.equal(await combo('基准时间').innerText(), '23:00')
+  await phone.touchscreen.tap(4, 100)
+  await phoneDiscard.getByRole('button', { name: '继续编辑' }).tap()
+  await phoneDiscard.waitFor({ state: 'detached' })
+  await planDialog.getByRole('button', { name: '取消' }).tap()
+  await phoneDiscard.getByRole('button', { name: '继续编辑' }).tap()
+  await phoneDiscard.waitFor({ state: 'detached' })
+  assert.equal(await combo('基准时间').innerText(), '23:00')
+  await planDialog.getByRole('button', { name: '关闭', exact: true }).tap()
+  await phoneDiscard.waitFor()
+  await checkDialogExit(planDialog, () => phoneDiscard.getByRole('button', { name: '放弃修改' }).tap())
+  await phone.getByRole('button', { name: '编辑计划' }).tap()
+  assert.notEqual(await combo('基准时间').innerText(), '23:00')
+  await checkDialogExit(phone.locator('dialog'), () => phone.touchscreen.tap(4, 100))
   await phone.close()
   console.log('PASS web setup, TOTP enrollment, real dashboard')
   await nav('站点管理')
@@ -547,6 +713,12 @@ try {
   await page.getByLabel('重叠期（分钟）').fill('30')
   await page.getByLabel('业务反馈', { exact: true }).uncheck()
   await snap('rotation')
+  await click('取消')
+  await discard.waitFor()
+  await checkDialogExit(page.locator('dialog[aria-label="轮换密钥"]'), () => click('放弃修改'))
+  await click('轮换密钥')
+  assert.equal(await page.getByLabel('重叠期（分钟）').inputValue(), '15')
+  assert.ok(await page.getByLabel('业务反馈', { exact: true }).isChecked())
   await checkDialogExit(page.locator('dialog'), () => click('取消'))
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page
@@ -556,6 +728,9 @@ try {
     .click()
   await page.getByPlaceholder('ProofGate').fill('Test Brand')
   await page.getByRole('button', { name: /紧凑型/ }).click()
+  await page.keyboard.press('Escape')
+  await click('继续编辑')
+  assert.equal(await page.getByPlaceholder('ProofGate').inputValue(), 'Test Brand')
   assert.equal(await page.getByRole('button', { name: /紧凑型/ }).getAttribute('aria-pressed'), 'true')
   assert.equal((await page.locator('dialog .preview').boundingBox()).height, 60)
   await snap('appearance-compact')
@@ -634,22 +809,32 @@ try {
   const policySite = page.getByLabel('选择站点', { exact: true })
   await policySite.selectOption(id)
   const work = page.locator('input[type=number]').first()
+  const lowPower = page.getByLabel('移动端低功耗模式')
+  await lowPower.check()
+  assert.ok(await button('撤销修改').isEnabled())
+  await lowPower.uncheck()
+  await click('添加规则')
+  await click('删除规则')
+  const desktopLimit = page.getByLabel('桌面时限（毫秒）')
+  await desktopLimit.fill('3500')
+  assert.ok(await button('撤销修改').isEnabled())
+  await desktopLimit.fill('5000')
+  assert.ok(await button('撤销修改').isDisabled())
   await work.fill('310')
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await policySite.selectOption('local_demo')
-  const switchSite = page.getByRole('dialog', { name: '切换站点？' })
-  assert.equal(await switchSite.evaluate((el) => getComputedStyle(el).animationName), 'dialog-in')
-  await checkDialogExit(page.locator('dialog'), () => click('取消'))
+  assert.equal(await discard.evaluate((el) => getComputedStyle(el).animationName), 'dialog-in')
+  await checkDialogExit(page.locator('dialog'), () => click('继续编辑'))
   assert.equal(await policySite.inputValue(), id)
   assert.equal(await work.inputValue(), '310')
   await nav('数据总览')
-  await page.getByRole('dialog', { name: '离开风控策略？' }).waitFor()
+  await discard.waitFor()
   await page.keyboard.press('Escape')
   await page.waitForURL((url) => url.hash === '#policy')
   assert.equal(await work.inputValue(), '310')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await policySite.selectOption('local_demo')
-  await switchSite.getByRole('button', { name: '切换站点' }).click()
+  await click('保留草稿并继续')
   await policySite.selectOption(id)
   assert.equal(await work.inputValue(), '310')
   // A second editor publishes while this tab still holds a v1 draft.
@@ -664,7 +849,7 @@ try {
   })
   assert.equal(changed.status(), 200)
   await click('刷新数据')
-  await dialog.getByRole('button', { name: '刷新数据' }).click()
+  await click('保留草稿并继续')
   await page.getByLabel('work 冲突处理').selectOption('mine')
   await click('合并并重新模拟')
   await page
@@ -723,7 +908,18 @@ try {
   await click('撤销修改')
   await page.getByLabel('策略范围', { exact: true }).selectOption('')
   await work.fill('330')
+  await button('策略配置').press('ArrowRight')
+  await click('继续编辑')
+  assert.equal(await button('策略配置').getAttribute('aria-pressed'), 'true')
+  assert.equal(await work.inputValue(), '330')
+  await click('发布评估')
+  await click('放弃修改')
+  await text('发布后实际结果')
+  await click('策略配置')
+  assert.equal(await work.inputValue(), '320')
+  await work.fill('330')
   await click('决策复核')
+  await click('保留草稿并继续')
   await page.getByRole('button', { name: '复核', exact: true }).first().click()
   await click('标记正常')
   await page.getByText('正常 / —', { exact: true }).first().waitFor()
@@ -738,6 +934,12 @@ try {
   await page.getByText(/v4 · 运行中/).waitFor()
   await click('封禁名单')
   await click('添加封禁')
+  await page.locator('dialog input').first().fill('192.0.2.11')
+  await page.keyboard.press('Escape')
+  await click('放弃修改')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  await click('添加封禁')
+  assert.equal(await page.locator('dialog input').first().inputValue(), '')
   await page.locator('dialog input').first().fill('192.0.2.10')
   await click('确认封禁')
   await click('解除封禁')
@@ -955,15 +1157,120 @@ try {
   await click('恢复记录')
   await text('流量峰值')
   console.log('PASS monitoring, risk, rule and algorithm reports, alert acknowledgement and recovery')
+  let releaseBackups
+  const pendingBackups = new Promise((resolve) => (releaseBackups = resolve))
+  await page.route(
+    '**/api/backups',
+    async (route) => {
+      await pendingBackups
+      await route.continue()
+    },
+    { times: 1 },
+  )
   await nav('备份与恢复')
+  const skeleton = page.locator('main [aria-busy=true] .summary .skeleton')
+  await skeleton.first().waitFor()
+  assert.equal(await skeleton.count(), 3)
+  releaseBackups()
   await click('编辑计划')
+  assert.equal(await skeleton.count(), 0)
   await page.locator('dialog select').first().selectOption('12')
+  let releasePlan
+  const pendingPlan = new Promise((resolve) => (releasePlan = resolve))
+  await page.route(
+    '**/api/backups/plan',
+    async (route) => {
+      await pendingPlan
+      await route.continue()
+    },
+    { times: 1 },
+  )
   await click('保存计划')
+  await dialog.locator('.modal-body[aria-busy=true]').waitFor()
+  await dialog.getByRole('status').locator('.spin').waitFor()
+  await page.mouse.click(8, 8)
+  await page.keyboard.press('Escape')
+  assert.equal(await discard.count(), 0)
+  assert.ok(await dialog.evaluate((el) => el.open && !el.inert))
+  releasePlan()
   await text('每 12 小时')
+  await page.getByRole('status').getByText('自动备份计划已更新').waitFor()
   await click('立即备份')
   await page.locator('dialog input').fill('本地还原演练')
   await click('开始备份')
   await text('已校验')
+  const pin = button('标记保留')
+  const unpin = button('取消保留')
+  const backupRow = await pin.locator('xpath=ancestor::tr').elementHandle()
+  const reads = []
+  const trackReads = (r) => {
+    if (r.method() === 'GET' && r.url() === origin + '/api/backups') reads.push(r.url())
+  }
+  page.on('request', trackReads)
+  let releasePin
+  const pendingPin = new Promise((resolve) => (releasePin = resolve))
+  await page.route(
+    '**/api/backups/*/pin',
+    async (route) => {
+      await pendingPin
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await pin.click()
+  await page.locator('tr[aria-busy=true] [role=status] .spin').waitFor()
+  assert.equal(await dialog.count(), 0)
+  releasePin()
+  await unpin.waitFor()
+  assert.ok(await button('删除本地备份').isDisabled())
+  assert.ok(await backupRow.evaluate((el) => el.isConnected && el.getAttribute('aria-busy') === 'false'))
+  const toast = page.locator('[role=status] .toast')
+  await toast.getByText('已标记保留').waitFor()
+  assert.ok(
+    await toast.evaluate(
+      (el) =>
+        el.getBoundingClientRect().top >= document.querySelector('.console').getBoundingClientRect().bottom,
+    ),
+  )
+  await toast.hover()
+  await page.waitForTimeout(3800)
+  assert.ok(await toast.isVisible())
+  await button('关闭提示').focus()
+  await unpin.hover()
+  await page.waitForTimeout(3800)
+  assert.ok(await toast.isVisible())
+  await unpin.focus()
+  await toast.waitFor({ state: 'detached' })
+  await unpin.click()
+  await toast.getByText('已取消保留').waitFor()
+  assert.ok(await button('删除本地备份').isEnabled())
+  await click('关闭提示')
+  await toast.waitFor({ state: 'detached' })
+  expectPinFailure = true
+  await page.route(
+    '**/api/backups/*/pin',
+    (route) => route.fulfill({ status: 409, json: { code: 'busy', message: '备份任务正在执行' } }),
+    { times: 1 },
+  )
+  await pin.click()
+  await toast.getByText('备份任务正在执行').waitFor()
+  expectPinFailure = false
+  assert.ok(await pin.isEnabled())
+  assert.ok(await button('删除本地备份').isEnabled())
+  assert.equal(await dialog.count(), 0)
+  await click('关闭提示')
+  assert.deepEqual(reads, [])
+  page.off('request', trackReads)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const marker = page.locator('.section-tabs .marker')
+  const start = await marker.boundingBox()
+  await button('备份历史').press('ArrowRight')
+  await text('调整保留状态')
+  await marker.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+  assert.ok((await marker.boundingBox()).x > start.x)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await marker.evaluate((el) => getComputedStyle(el).transitionDuration), '0s')
+  await click('备份历史')
   await snap('backups')
   await mobile()
   await snap('backups-mobile')
@@ -1034,8 +1341,23 @@ try {
   await page.locator('.trend canvas').waitFor()
   await nav('密钥与数据保护')
   await text('挑战签名 v1')
+  const months = page.getByLabel('月度验证日志（个月）')
+  const originalMonths = await months.inputValue()
+  const editedMonths = originalMonths === '2' ? '3' : '2'
+  await months.fill(editedMonths)
   await click('立即校验')
   await text('完整')
+  assert.equal(await months.inputValue(), editedMonths)
+  await avatar.click()
+  await menuItem('设置').click()
+  await click('继续编辑')
+  await page.waitForURL((url) => url.hash === '#protection')
+  assert.equal(await months.inputValue(), editedMonths)
+  await months.fill(originalMonths)
+  await nav('数据总览')
+  await page.locator('.trend canvas').waitFor()
+  await nav('密钥与数据保护')
+  await text('挑战签名 v1')
   await snap('protection')
   await mobile()
   await snap('protection-mobile')

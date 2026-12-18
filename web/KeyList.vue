@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import { ref, watch } from 'vue'
 import { api, errorText, time } from './app'
 const props = defineProps<{ site?: string }>()
@@ -14,7 +15,7 @@ type Entry = {
   status: string
   revoked: number
 }
-const keys = ref<Entry[]>([]),
+const keys = ref<Entry[]>(),
   error = ref('')
 const labels: Record<string, string> = {
   challenge: '挑战签名',
@@ -33,6 +34,8 @@ const status: Record<string, string> = {
 watch(
   () => props.site,
   async (id) => {
+    keys.value = undefined
+    error.value = ''
     try {
       keys.value = await api<Entry[]>('keys?site=' + encodeURIComponent(id || ''))
     } catch (e) {
@@ -44,6 +47,7 @@ watch(
 </script>
 <template>
   <div v-if="error" class="notice danger">{{ error }}</div>
+  <div v-else-if="!keys" aria-busy="true"><LoadingStatus>正在读取密钥记录</LoadingStatus></div>
   <div v-else-if="!keys.length" class="notice">暂无密钥记录</div>
   <div class="table-wrap" v-else>
     <table>

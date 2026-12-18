@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import AdminSelect from './AdminSelect.vue'
 import VersionBadge from './VersionBadge.vue'
-import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent, watch } from 'vue'
+import {
+  h,
+  ref,
+  provide,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  defineAsyncComponent,
+  watch,
+  type Component,
+} from 'vue'
 import {
   Activity,
   Gauge,
@@ -20,17 +30,29 @@ import {
   ChevronRight,
   BellRing,
   X,
-  CircleCheck,
-  CircleAlert,
-  LoaderCircle,
   RefreshCw,
   LockKeyhole,
 } from '@lucide/vue'
-import { app, api, loadSession, owner, toast, warn, errorText, refreshSites } from './app'
+import {
+  app,
+  api,
+  confirmDiscard,
+  loadSession,
+  owner,
+  toast,
+  notify,
+  warn,
+  errorText,
+  refreshSites,
+} from './app'
+import Toast from './Toast.vue'
+import LoadingStatus from './LoadingStatus.vue'
 import Auth from './Auth.vue'
 import AccountMenu from './AccountMenu'
 import Profile from './Profile.vue'
 import Modal from './Modal.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import type { PageEditor } from './pageChanges'
 import OTP from './OTP.vue'
 import PasswordField from './PasswordField.vue'
 import Guide from './Guide.vue'
@@ -40,15 +62,33 @@ import Logs from './Logs.vue'
 import UsersView from './Users.vue'
 import Backups from './Backups.vue'
 const dialog = ref<InstanceType<typeof Modal>>()
+const discardDialog = ref<InstanceType<typeof ConfirmDialog>>()
+provide(confirmDiscard, async () => {
+  if (!discardDialog.value) return false
+  return discardDialog.value.ask({
+    title: '放弃修改？',
+    message: '表单中有尚未保存的修改。放弃后，这些修改将丢失。',
+    cancel: '继续编辑',
+    action: '放弃修改',
+    destructive: true,
+  })
+})
 
 const otp = ref<InstanceType<typeof OTP>>()
-const Protection = defineAsyncComponent(() => import('./Protection.vue'))
-const editor = ref<InstanceType<typeof PolicyView>>()
-const Security = defineAsyncComponent(() => import('./Security.vue'))
-const Monitor = defineAsyncComponent(() => import('./Monitor.vue'))
-const Analysis = defineAsyncComponent(() => import('./Analysis.vue'))
-const Alerts = defineAsyncComponent(() => import('./Alerts.vue'))
-const Overview = defineAsyncComponent(() => import('./Overview.vue'))
+function asyncPage(loader: () => Promise<{ default: Component }>) {
+  return defineAsyncComponent({
+    loader,
+    loadingComponent: () => h('div', { 'aria-busy': true }, [h(LoadingStatus)]),
+    delay: 0,
+  })
+}
+const Protection = asyncPage(() => import('./Protection.vue'))
+const editor = ref<PageEditor>()
+const Security = asyncPage(() => import('./Security.vue'))
+const Monitor = asyncPage(() => import('./Monitor.vue'))
+const Analysis = asyncPage(() => import('./Analysis.vue'))
+const Alerts = asyncPage(() => import('./Alerts.vue'))
+const Overview = asyncPage(() => import('./Overview.vue'))
 const route = ref(location.hash.slice(1))
 const invitation = ref(new URLSearchParams(location.hash.slice(1)).get('invite') || '')
 if (invitation.value) {
@@ -64,6 +104,7 @@ const loading = ref(true),
   pending = ref(false)
 const password = ref({ old: '', password: '', code: '' }),
   passwordError = ref('')
+const viewport = ref<HTMLElement>()
 const drawerButton = ref<HTMLButtonElement>()
 const closeDrawer = ref<HTMLButtonElement>()
 const narrow = matchMedia('(max-width: 950px)')
@@ -74,7 +115,7 @@ watch(
   drawer,
   (open) => {
     if (open) closeDrawer.value?.focus()
-    else if (narrow.matches && !showPassword.value) drawerButton.value?.focus()
+    else if (narrow.matches) drawerButton.value?.focus()
   },
   { flush: 'post' },
 )
@@ -99,11 +140,11 @@ const menus = computed(() => {
 const current = computed(() => menus.value.find((n) => n.id === route.value) || menus.value[0])
 async function go() {
   const target = location.hash
-  if (editor.value && target !== '#policy') {
-    const accepted = await editor.value.leave('离开风控策略')
+  if (editor.value && target !== '#' + current.value.id) {
+    const accepted = await editor.value.leave()
     if (target !== location.hash) return
     if (!accepted) {
-      history.replaceState(null, '', '#policy')
+      history.replaceState(null, '', '#' + current.value.id)
       return
     }
   }
@@ -115,7 +156,7 @@ async function go() {
   route.value = location.hash.slice(1)
   drawer.value = false
   toast.value = null
-  window.scrollTo(0, 0)
+  viewport.value?.scrollTo(0, 0)
 }
 async function loggedIn() {
   invitation.value = ''
@@ -154,7 +195,7 @@ onBeforeUnmount(() => {
   clearInterval(poll)
 })
 async function reload() {
-  if (editor.value && !(await editor.value.leave('刷新数据'))) return
+  if (editor.value && !(await editor.value.leave())) return
   reloading.value = true
   try {
     await refreshSites()
@@ -166,6 +207,7 @@ async function reload() {
   }
 }
 async function logout() {
+  if (editor.value && !(await editor.value.leave())) return
   try {
     await api('logout', {})
     app.user = null
@@ -177,7 +219,6 @@ async function logout() {
   }
 }
 function changePwd() {
-  dismissDrawer()
   password.value = { old: '', password: '', code: '' }
   passwordError.value = ''
   showPassword.value = true
@@ -189,6 +230,7 @@ async function savePassword() {
     await api('password', password.value)
     await otp.value?.showSuccess()
     await dialog.value?.close()
+    notify('密码已修改，请重新登录')
     app.user = null
     app.sites = []
   } catch (e) {
@@ -200,7 +242,7 @@ async function savePassword() {
 }
 </script>
 <template>
-  <div v-if="loading || failure" class="boot">
+  <div v-if="loading || failure" class="boot" :aria-busy="loading">
     <div v-if="failure" class="stack">
       <div class="notice danger">
         <BellRing />
@@ -208,10 +250,10 @@ async function savePassword() {
       </div>
       <button class="btn" @click="init">重试</button>
     </div>
-    <LoaderCircle v-else class="spin" />
+    <LoadingStatus v-else>正在加载控制台</LoadingStatus>
   </div>
   <Auth v-else-if="!app.user || invitation" :key="invitation" :token="invitation" @done="loggedIn" />
-  <div v-else class="console" @keydown.esc="dismissDrawer">
+  <div v-else ref="viewport" class="console" @keydown.esc="dismissDrawer">
     <Transition name="shade">
       <button
         v-if="drawer"
@@ -248,15 +290,11 @@ async function savePassword() {
           </a>
         </div>
       </nav>
-      <div class="side-bottom">
-        <a v-if="app.demo" :href="app.origin" class="row">
+      <div v-if="app.demo" class="side-bottom">
+        <a :href="app.origin" class="row">
           <ExternalLink />
           在线演示
         </a>
-        <button class="row" @click="changePwd">
-          <KeyRound />
-          修改密码
-        </button>
       </div>
     </aside>
     <div class="shell" :inert="drawer">
@@ -303,17 +341,19 @@ async function savePassword() {
             @click="reload"
             :disabled="reloading"
           >
-            <RefreshCw :class="{ spin: reloading }" />
+            <LoadingStatus v-if="reloading" aria-label="正在刷新数据" />
+            <RefreshCw v-else />
           </button>
           <AccountMenu
             :name="app.user.displayName || app.user.name"
             :email="app.user.email"
             @profile="showProfile = true"
+            @password="changePwd"
             @logout="logout"
           />
         </div>
       </header>
-      <main class="main" :key="current.id + ':' + app.refresh">
+      <main class="main" :aria-busy="reloading" :inert="reloading" :key="current.id + ':' + app.refresh">
         <Overview v-if="current.id === 'dashboard'" />
         <Monitor v-else-if="current.id === 'monitor'" />
         <Analysis v-else-if="current.id === 'analysis'" />
@@ -325,8 +365,8 @@ async function savePassword() {
           :key="current.id"
           :audit="current.id === 'audit'"
         />
-        <Protection v-else-if="current.id === 'protection'" />
-        <Security v-else-if="current.id === 'security'" />
+        <Protection ref="editor" v-else-if="current.id === 'protection'" />
+        <Security ref="editor" v-else-if="current.id === 'security'" />
         <UsersView v-else-if="current.id === 'users'" />
         <Backups v-else-if="current.id === 'backups'" />
         <template v-else-if="current.id === 'guide'">
@@ -351,8 +391,16 @@ async function savePassword() {
         </template>
       </main>
     </div>
+    <ConfirmDialog ref="discardDialog" />
     <Profile v-if="showProfile" :user="app.user" @close="showProfile = false" />
-    <Modal ref="dialog" v-if="showPassword" title="修改密码" :busy="pending" @close="showPassword = false">
+    <Modal
+      ref="dialog"
+      v-if="showPassword"
+      title="修改密码"
+      :busy="pending"
+      :form-state="[!!password.old, !!password.password, !!password.code]"
+      @close="showPassword = false"
+    >
       <form class="stack" @submit.prevent="savePassword">
         <PasswordField
           label="当前密码"
@@ -372,18 +420,13 @@ async function savePassword() {
         <p class="small">密码修改后，所有设备需要重新登录。</p>
         <div v-if="passwordError" class="notice danger">{{ passwordError }}</div>
         <div class="form-actions">
-          <button class="btn" type="button" :disabled="pending" @click="dialog?.close()">取消</button>
+          <button class="btn" type="button" :disabled="pending" @click="dialog?.requestDismiss()">
+            取消
+          </button>
           <button class="btn primary" :disabled="pending">确认修改</button>
         </div>
       </form>
     </Modal>
   </div>
-  <Transition name="toast">
-    <div v-if="toast" :class="['toast', toast.type]" role="status">
-      <CircleCheck v-if="toast.type === 'good'" />
-      <CircleAlert v-else />
-      {{ toast.text }}
-      <button type="button" class="icon-btn flat" aria-label="关闭提示" @click="toast = null"><X /></button>
-    </div>
-  </Transition>
+  <Toast />
 </template>

@@ -6,6 +6,31 @@ export interface Draft {
 }
 export const draftPrefix = (user: string, site: string) => 'proofgate.draft.' + user + '.' + site + '.'
 export const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
+// The API omits optional fields. Restoring the displayed defaults, removing
+// the last rule, or changing object key order should not create a draft.
+export const budgetDefaults = { mobileBudget: 4000, mobileDuty: 70, desktopBudget: 5000, memoryKiB: 2048 }
+const defaults: Record<string, unknown> = {
+  ...budgetDefaults,
+  algorithm: 'pbkdf2',
+  algorithmVersion: 1,
+  lowPower: false,
+  from: '',
+  until: '',
+}
+export function policySnapshot(policy: Policy) {
+  return JSON.stringify(policy, (key, value) => {
+    if (value === defaults[key]) return undefined
+    if (Array.isArray(value)) return value.length ? value : undefined
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((k) => [k, value[k]]),
+      )
+    }
+    return value
+  })
+}
 export function readDraft(prefix: string): Draft | undefined {
   const key = Object.keys(sessionStorage)
     .filter((k) => k.startsWith(prefix))

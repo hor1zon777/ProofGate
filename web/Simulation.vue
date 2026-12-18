@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import { ref, onMounted } from 'vue'
 import { api, errorText, reasons, type Site, type Policy } from './app'
@@ -45,7 +46,7 @@ onMounted(simulate)
 </script>
 <template>
   <Modal title="历史模拟" large @close="$emit('close')">
-    <div class="stack">
+    <div class="stack" :aria-busy="pending">
       <div class="spread wrap">
         <b>{{ site.name }} · {{ scope || '全部动作' }}</b>
         <AdminSelect v-model.number="days" aria-label="模拟时段" :disabled="pending" @change="simulate">
@@ -56,7 +57,7 @@ onMounted(simulate)
         根据历史风险信号回放草稿规则与灰度比例，最多 10,000
         条。不会重新计算硬配额、流量变化或用户反应。观察规则不改变处置。
       </div>
-      <p v-if="pending">正在回放历史决策…</p>
+      <LoadingStatus v-if="pending">正在回放历史决策</LoadingStatus>
       <div v-if="error" class="notice danger">{{ error }}</div>
       <template v-if="sim">
         <div class="spread wrap">

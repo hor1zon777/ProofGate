@@ -32,7 +32,13 @@ async function save() {
 }
 </script>
 <template>
-  <Modal ref="dialog" title="个人资料" :busy="busy" @close="emit('close')">
+  <Modal
+    ref="dialog"
+    title="个人资料"
+    :form-state="[displayName, email]"
+    :busy="busy"
+    @close="emit('close')"
+  >
     <form class="stack" @submit.prevent="save">
       <div class="row">
         <b>{{ user.name }}</b>
@@ -61,7 +67,7 @@ async function save() {
       <p class="small">姓名和邮箱仅用于个人资料展示，登录账号保持不变。</p>
       <div v-if="error" class="notice danger" role="alert">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="dialog?.requestDismiss()">取消</button>
         <button class="btn primary" :disabled="busy">保存资料</button>
       </div>
     </form>

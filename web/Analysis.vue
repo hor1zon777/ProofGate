@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import KpiSkeleton from './KpiSkeleton.vue'
 import AdminSelect from './AdminSelect.vue'
 import FilterPopover from './FilterPopover.vue'
 import SectionTabs from './SectionTabs.vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import { ChartNoAxesColumn, LoaderCircle, ArrowRight, Info } from '@lucide/vue'
+import { ChartNoAxesColumn, ArrowRight, Info } from '@lucide/vue'
 import { api, app, owner, errorText, reasons, siteLabel } from './app'
 import Reconciliation from './Reconciliation.vue'
 import Experiments from './Experiments.vue'
@@ -244,7 +245,7 @@ onMounted(load)
       </FilterPopover>
     </div>
   </div>
-  <div class="stack">
+  <div class="stack" :aria-busy="loading">
     <div class="spread wrap">
       <SectionTabs label="报告类型" v-model="tab" :items="tabs" />
       <a href="#policy" class="link">
@@ -264,10 +265,7 @@ onMounted(load)
       {{ error }}
       <button @click="load" class="link">重试</button>
     </div>
-    <div v-else-if="loading" class="empty">
-      <LoaderCircle class="spin" />
-      正在汇总数据
-    </div>
+    <KpiSkeleton v-else-if="loading" />
     <template v-else>
       <div class="card kpis">
         <article class="kpi" v-for="card of summary" :key="card[0]">

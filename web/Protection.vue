@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { onMounted, ref } from 'vue'
 import { Vault, ShieldCheck, FileDown, Clock3, KeyRound } from '@lucide/vue'
 import { api, response, errorText, notify, time } from './app'
+import { usePageForm } from './pageChanges'
 import KeyList from './KeyList.vue'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
@@ -41,11 +43,16 @@ const names: Record<string, string> = {
   audit: '审计签名',
   field: '敏感字段加密',
 }
+const retentionForm = usePageForm<Status['retention']>()
+const { values: retention } = retentionForm
+defineExpose({ leave: retentionForm.leave })
 async function load(check = false) {
   busy.value = true
   error.value = ''
   try {
-    info.value = check ? await api('protection/check', {}) : await api('protection')
+    info.value = check ? await api<Status>('protection/check', {}) : await api<Status>('protection')
+    retentionForm.load(info.value.retention)
+    if (check) notify('完整性校验已完成')
   } catch (e) {
     error.value = errorText(e)
   } finally {
@@ -55,6 +62,7 @@ async function load(check = false) {
 onMounted(() => load())
 function open(action = '') {
   mode.value = action
+  purpose.value = 'challenge'
   code.value = confirm.value = error.value = starts.value = ''
   revoke.value = false
   overlap.value = 5
@@ -66,6 +74,7 @@ async function submit() {
   error.value = ''
   try {
     const auth = { code: code.value }
+    let message = '已开始下载导出文件'
     if (mode.value === 'rotation') {
       await api('keys', {
         ...auth,
@@ -75,14 +84,15 @@ async function submit() {
         overlap: !revoke.value && ['challenge', 'verify'].includes(purpose.value) ? overlap.value * 60 : 0,
       })
       revision.value++
-      notify('内部密钥版本已更新')
+      message = '内部密钥版本已更新'
     } else if (mode.value === 'retention') {
       await api('protection/retention', {
         ...auth,
-        retention: info.value.retention,
+        retention: retention.value,
         confirm: confirm.value,
       })
-      notify('保留设置已更新')
+      retentionForm.markSaved()
+      message = '保留设置已更新'
     } else {
       const r = await response('protection/export', { ...auth, kind: mode.value })
       const link = document.createElement('a')
@@ -93,6 +103,7 @@ async function submit() {
     }
     await otp.value?.showSuccess()
     await dialog.value?.close()
+    notify(message)
     await load()
   } catch (e) {
     otp.value?.showError(e)
@@ -109,12 +120,16 @@ async function submit() {
       <p>检查存储和审计完整性，管理平台密钥与数据保留期限。</p>
     </div>
     <button class="btn primary" @click="load(true)" :disabled="busy">
-      <ShieldCheck />
+      <LoadingStatus v-if="busy && info && !mode" aria-label="正在校验" />
+      <ShieldCheck v-else />
       {{ busy ? '检查中…' : '立即校验' }}
     </button>
   </div>
   <div v-if="error && !mode" class="notice danger">{{ error }}</div>
-  <div v-if="info" class="stack">
+  <div v-if="busy && !info" aria-busy="true">
+    <LoadingStatus class="empty">正在读取保护设置</LoadingStatus>
+  </div>
+  <div v-if="info" class="stack" :aria-busy="busy">
     <section class="card pad stack">
       <h2 class="row">
         <Vault />
@@ -160,7 +175,7 @@ async function submit() {
       </p>
       <KeyList :key="revision" />
     </section>
-    <section class="card pad stack">
+    <section v-if="retention" class="card pad stack">
       <h2 class="row">
         <Clock3 />
         保留期限
@@ -168,20 +183,15 @@ async function submit() {
       <div class="form-grid">
         <label class="field">
           在线审计（天）
-          <input type="number" min="7" max="3650" v-model.number="info.retention.online" />
+          <input type="number" min="7" max="3650" v-model.number="retention.online" />
         </label>
         <label class="field">
           审计副本（天）
-          <input
-            type="number"
-            :min="info.retention.online"
-            max="3650"
-            v-model.number="info.retention.copies"
-          />
+          <input type="number" :min="retention.online" max="3650" v-model.number="retention.copies" />
         </label>
         <label class="field">
           月度验证日志（个月）
-          <input type="number" min="0" max="120" v-model.number="info.retention.months" />
+          <input type="number" min="0" max="120" v-model.number="retention.months" />
         </label>
       </div>
       <p class="small">
@@ -205,7 +215,14 @@ async function submit() {
       </div>
     </section>
   </div>
-  <Modal ref="dialog" v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
+  <Modal
+    ref="dialog"
+    v-if="mode"
+    :title="titles[mode]"
+    :form-state="[purpose, revoke, starts, overlap, confirm, !!code]"
+    :busy="busy"
+    @close="open()"
+  >
     <form class="stack" @submit.prevent="submit">
       <template v-if="mode === 'rotation'">
         <label class="field">
@@ -241,7 +258,7 @@ async function submit() {
       <OTP ref="otp" :disabled="busy" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="dialog?.requestDismiss()">取消</button>
         <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
       </div>
     </form>

@@ -1,10 +1,15 @@
 <script setup lang="ts" generic="K extends string">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-const props = defineProps<{ label: string; items: Record<K, string> }>()
+const props = defineProps<{
+  label: string
+  items: Record<K, string>
+  beforeChange?: () => Promise<boolean>
+}>()
 const current = defineModel<K>({ required: true })
 const keys = computed(() => Object.keys(props.items) as K[])
 const strip = ref<HTMLDivElement>()
+const marker = ref<HTMLSpanElement>()
 let resize: ResizeObserver
 
 function showEdges() {
@@ -18,6 +23,8 @@ function reveal() {
   if (!active) return
   const left = active.offsetLeft
   const right = left + active.offsetWidth
+  const inset = parseFloat(getComputedStyle(active).paddingLeft) / 2
+  marker.value!.style.transform = `translateX(${left + inset}px) scaleX(${active.offsetWidth - 2 * inset})`
   if (left < el.scrollLeft + 16) el.scrollLeft = left - 16
   else if (right > el.scrollLeft + el.clientWidth - 16) el.scrollLeft = right - el.clientWidth + 16
   showEdges()
@@ -25,9 +32,20 @@ function reveal() {
 onMounted(() => {
   resize = new ResizeObserver(reveal)
   resize.observe(strip.value!)
+  for (const button of strip.value!.querySelectorAll('button')) resize.observe(button)
+  reveal()
 })
 onBeforeUnmount(() => resize.disconnect())
 watch(current, reveal, { flush: 'post' })
+
+async function select(key: K) {
+  if (key === current.value) return
+  if (props.beforeChange && !(await props.beforeChange())) {
+    strip.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus()
+    return
+  }
+  current.value = key
+}
 
 function move(event: KeyboardEvent) {
   const group = event.currentTarget as HTMLElement
@@ -52,7 +70,7 @@ function move(event: KeyboardEvent) {
   }
   event.preventDefault()
   buttons[next].focus()
-  current.value = keys.value[next]
+  void select(keys.value[next])
 }
 </script>
 
@@ -65,7 +83,8 @@ function move(event: KeyboardEvent) {
     @keydown="move"
     @scroll="showEdges"
   >
-    <button v-for="k in keys" :key="k" type="button" :aria-pressed="current === k" @click="current = k">
+    <span ref="marker" class="marker" aria-hidden="true"></span>
+    <button v-for="k in keys" :key="k" type="button" :aria-pressed="current === k" @click="select(k)">
       {{ items[k] }}
     </button>
   </div>
@@ -113,34 +132,26 @@ button:focus-visible {
   outline-offset: -2px;
   border-radius: 6px;
 }
-button::after {
-  content: '';
+.marker {
   position: absolute;
-  inset: auto 8px 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
   height: 2px;
-  border-radius: 2px;
+  pointer-events: none;
   background: var(--ring);
-  opacity: 0;
-  transform: scaleX(0.5);
-  transition:
-    transform 200ms var(--ease-out),
-    opacity 200ms;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform var(--settle) var(--ease-out);
 }
 button[aria-pressed='true'] {
   color: var(--brand);
   font-weight: 600;
 }
-button[aria-pressed='true']::after {
-  opacity: 1;
-  transform: none;
-}
 @media (max-width: 600px) {
   button {
     font-size: 12.5px;
     padding-inline: 9px;
-  }
-  button::after {
-    inset-inline: 5px;
   }
 }
 </style>

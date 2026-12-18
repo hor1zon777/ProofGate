@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import FormField from './FormField.vue'
 import { onMounted, ref } from 'vue'
 import OTP from './OTP.vue'
@@ -6,16 +7,7 @@ import PasswordField from './PasswordField.vue'
 import QrcodeVue from 'qrcode.vue'
 import { passkey } from './passkey'
 import VersionBadge from './VersionBadge.vue'
-import {
-  ArrowRight,
-  ArrowLeft,
-  Check,
-  Fingerprint,
-  Copy,
-  CircleAlert,
-  LoaderCircle,
-  LockKeyhole,
-} from '@lucide/vue'
+import { ArrowRight, ArrowLeft, Check, Fingerprint, Copy, CircleAlert, LockKeyhole } from '@lucide/vue'
 import { api, app, errorText } from './app'
 
 const otp = ref<InstanceType<typeof OTP>>()
@@ -203,7 +195,7 @@ async function copyKey() {
         <ArrowLeft />
         返回演示
       </a>
-      <div class="login-box">
+      <div class="login-box" :aria-busy="busy">
         <div class="brand">
           <img src="/mark.svg" alt="" />
           ProofGate
@@ -240,10 +232,7 @@ async function copyKey() {
             账户安全
           </li>
         </ol>
-        <div v-if="!app.setup && props.token && !invite && busy" class="row muted">
-          <LoaderCircle class="spin" />
-          正在读取邀请信息
-        </div>
+        <LoadingStatus v-if="!app.setup && props.token && !invite && busy">正在读取邀请信息</LoadingStatus>
         <form v-else-if="app.setup && !invite" class="card stack" @submit.prevent="submit">
           <div v-if="app.recovery" class="notice danger">
             完成后将停用所有旧账号并清除会话，请使用新的账号。
@@ -278,7 +267,7 @@ async function copyKey() {
           <PasswordField v-if="app.protected" label="安装密码" v-model="setupPassword" autocomplete="off" />
           <button class="btn primary big" :disabled="busy">
             下一步
-            <LoaderCircle class="spin" v-if="busy" />
+            <LoadingStatus v-if="busy" aria-label="正在提交" />
             <ArrowRight v-else />
           </button>
         </form>
@@ -342,7 +331,7 @@ async function copyKey() {
             @complete="submitLoginOnComplete"
           />
           <button type="submit" class="btn primary big" :disabled="busy">
-            <LoaderCircle class="spin" v-if="busy" />
+            <LoadingStatus v-if="busy" aria-label="正在提交" />
             {{ invite ? '完成设置' : '登录' }}
           </button>
         </form>

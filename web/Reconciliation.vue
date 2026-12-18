@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import { ref, watch } from 'vue'
 import { api, siteLabel, errorText, time } from './app'
 const props = defineProps<{ site: string; action: string; hours: number }>()
@@ -101,9 +102,9 @@ watch(
       </div>
     </div>
   </section>
-  <section class="card report-card">
+  <section class="card report-card" :aria-busy="loading">
     <div class="card-head"><h2>每日结算明细</h2></div>
-    <div v-if="loading" class="empty">查询中…</div>
+    <LoadingStatus v-if="loading" class="empty">正在查询结算明细</LoadingStatus>
     <div v-else-if="!rows.length" class="empty">没有匹配的签发记录</div>
     <div v-else class="table-wrap">
       <table>

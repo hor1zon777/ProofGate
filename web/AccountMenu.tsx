@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { ExitIcon, GearIcon, PersonIcon } from '@radix-ui/react-icons'
+import { ExitIcon, GearIcon, LockClosedIcon, PersonIcon } from '@radix-ui/react-icons'
 import { createRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defineComponent, h, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
@@ -9,12 +9,17 @@ export default defineComponent({
     name: { type: String, required: true },
     email: String,
   },
-  emits: ['profile', 'logout'],
+  emits: ['profile', 'password', 'logout'],
   setup(props, { emit }) {
     const host = ref<HTMLDivElement>()
     const content = createRef<HTMLDivElement>()
     let root: ReturnType<typeof createRoot>
     let menuOpen = false
+    let pendingDialog: 'profile' | 'password' | undefined
+    function openDialog(action: 'profile' | 'password') {
+      // Wait until Radix releases Escape and returns focus to the trigger.
+      pendingDialog = action
+    }
     onMounted(() => {
       root = createRoot(host.value!)
       watchEffect(() => {
@@ -30,7 +35,10 @@ export default defineComponent({
             onOpenChange={(open) => {
               menuOpen = open
               // Reopening during the exit animation skips Radix's mount autofocus.
-              if (open) content.current?.focus({ preventScroll: true })
+              if (open) {
+                pendingDialog = undefined
+                content.current?.focus({ preventScroll: true })
+              }
             }}
           >
             <DropdownMenu.Trigger className="account-avatar" aria-label="账户菜单">
@@ -53,6 +61,10 @@ export default defineComponent({
                 onCloseAutoFocus={(event) => {
                   // A delayed Escape cleanup must not steal focus from a reopened menu.
                   if (menuOpen) event.preventDefault()
+                  else if (pendingDialog) {
+                    emit(pendingDialog)
+                    pendingDialog = undefined
+                  }
                 }}
               >
                 <DropdownMenu.Label className="account-label">
@@ -64,9 +76,13 @@ export default defineComponent({
                     <span title={props.email}>{props.email || '未设置邮箱'}</span>
                   </span>
                 </DropdownMenu.Label>
-                <DropdownMenu.Item onSelect={() => emit('profile')}>
+                <DropdownMenu.Item onSelect={() => openDialog('profile')}>
                   <PersonIcon aria-hidden="true" />
                   个人资料
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => openDialog('password')}>
+                  <LockClosedIcon aria-hidden="true" />
+                  修改密码
                 </DropdownMenu.Item>
                 <DropdownMenu.Item asChild>
                   <a href="#security">

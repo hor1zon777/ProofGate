@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
@@ -23,12 +24,16 @@ const name = ref(''),
   role = ref('reader'),
   grants = ref<string[]>([]),
   target = ref('')
+const loading = ref(true)
 async function load() {
+  loading.value = true
   try {
     list.value = await api('users')
     error.value = ''
   } catch (e) {
     error.value = errorText(e)
+  } finally {
+    loading.value = false
   }
 }
 function open(m: string, u?: Member) {
@@ -98,7 +103,7 @@ onMounted(load)
   </div>
   <div class="stack">
     <div v-if="error" class="notice danger">{{ error }}</div>
-    <section class="card">
+    <section class="card" :aria-busy="loading">
       <div class="card-head">
         <h2 class="row">
           <Users />
@@ -106,7 +111,8 @@ onMounted(load)
         </h2>
         <span class="pill good">强制双重认证</span>
       </div>
-      <div class="table-wrap">
+      <LoadingStatus v-if="loading && !list.length" class="empty">正在读取成员</LoadingStatus>
+      <div v-else class="table-wrap">
         <table>
           <thead>
             <tr>
@@ -169,6 +175,7 @@ onMounted(load)
     v-if="mode"
     :title="mode === 'invite' ? '邀请成员' : mode === 'result' ? '邀请链接已生成' : '更改成员状态'"
     :busy="busy"
+    :form-state="mode === 'result' ? undefined : [name, role, target, grants, !!code]"
     @close="open('')"
   >
     <form class="stack" @submit.prevent="submit">
@@ -221,7 +228,7 @@ onMounted(load)
       </template>
       <div class="notice danger" v-if="formError">{{ formError }}</div>
       <div class="form-actions">
-        <button class="btn" type="button" :disabled="busy" @click="dialog?.close()">
+        <button class="btn" type="button" :disabled="busy" @click="dialog?.requestDismiss()">
           {{ mode === 'result' ? '关闭' : '取消' }}
         </button>
         <button class="btn primary" v-if="mode !== 'result'" :disabled="busy">

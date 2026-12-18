@@ -6,6 +6,8 @@ type Question = {
   title: string
   message: string
   action: string
+  cancel?: string
+  discard?: () => void
   destructive?: boolean
 }
 const description = useId()
@@ -23,6 +25,10 @@ function finish(accepted: boolean) {
   question.value = undefined
   current?.resolve(accepted)
 }
+function discard() {
+  question.value?.discard?.()
+  finish(true)
+}
 onBeforeUnmount(() => finish(false))
 defineExpose({ ask })
 </script>
@@ -38,7 +44,17 @@ defineExpose({ ask })
     <div class="stack">
       <p :id="description">{{ question.message }}</p>
       <div class="form-actions">
-        <button type="button" class="btn" autofocus @click="dialog?.close()">取消</button>
+        <button type="button" class="btn" autofocus @click="dialog?.close()">
+          {{ question.cancel || '取消' }}
+        </button>
+        <button
+          v-if="question.discard"
+          type="button"
+          class="btn destructive"
+          @click="dialog?.close(discard)"
+        >
+          放弃修改
+        </button>
         <button
           type="button"
           class="btn"

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LoadingStatus from './LoadingStatus.vue'
 import AdminSelect from './AdminSelect.vue'
 import { computed, onMounted, ref, watch } from 'vue'
-import { ScrollText, ChevronLeft, ChevronRight, LoaderCircle } from '@lucide/vue'
+import { ScrollText, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { api, app, stages, siteLabel, time, owner, errorText, type Entry } from './app'
 import EventTable from './EventTable.vue'
 import Modal from './Modal.vue'
@@ -136,7 +137,7 @@ function resetFilters() {
       </p>
     </div>
   </div>
-  <section class="card">
+  <section class="card" :aria-busy="loading">
     <div class="card-head">
       <div class="tools">
         <AdminSelect v-model="app.selected" aria-label="筛选站点">
@@ -165,10 +166,7 @@ function resetFilters() {
       {{ error }}
       <button class="link" @click="load">重试</button>
     </div>
-    <div v-else-if="loading" class="empty">
-      <LoaderCircle class="spin" />
-      正在加载
-    </div>
+    <LoadingStatus v-else-if="loading" class="empty" />
     <EventTable v-else-if="!audit" :rows="events" />
     <div class="empty" v-else-if="!records.length">
       <ScrollText />
