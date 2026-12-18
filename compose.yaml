@@ -16,7 +16,11 @@ services:
       - /tmp:mode=1777,nosuid,nodev
     volumes:
       - state:/var/lib/proofgate
+      - update-control:/run/proofgate
+      - update-events:/run/proofgate-events:ro
     environment:
+      PROOFGATE_UPDATES: "1"
+      PROOFGATE_EVENTS: /run/proofgate-events
       PROOFGATE_SETUP_PASSWORD: "${PROOFGATE_SETUP_PASSWORD:-}"
     command:
       - -addr=${PROOFGATE_ADDR:-:8787}
@@ -26,6 +30,31 @@ services:
       - -proxy=${PROOFGATE_PROXY:-}
       - -demo=${PROOFGATE_DEMO:-auto}
 
+  updater:
+    profiles: [updates]
+    build:
+      context: .
+      target: updater
+    depends_on: [proofgate]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,nosuid,nodev
+    environment:
+      COMPOSE_PROJECT_NAME: "${COMPOSE_PROJECT_NAME}"
+      HOME: /tmp
+      PROOFGATE_EVENTS: /run/proofgate-events
+    volumes:
+      - .:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+      - update-control:/run/proofgate:ro
+      - update-events:/run/proofgate-events
+
 volumes:
+  update-events:
+  update-control:
   state:
     name: proofgate-state

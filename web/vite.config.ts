@@ -3,6 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { VERSION } from './version.ts'
 const root = import.meta.dirname
 const wasm = readFileSync(resolve(root, 'public/pow-kdf.wasm'))
 const fileName = 'assets/pow-kdf-' + createHash('sha256').update(wasm).digest('hex').slice(0, 24) + '.wasm'
@@ -12,8 +13,9 @@ export default defineConfig({
   plugins: [
     vue(),
     {
-      name: 'versioned-wasm',
+      name: 'versioned-assets',
       generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'version.txt', source: VERSION })
         this.emitFile({ type: 'asset', fileName, source: wasm })
       },
     },

@@ -31,6 +31,7 @@ import {
   BellRing,
   X,
   RefreshCw,
+  CloudDownload,
   LockKeyhole,
 } from '@lucide/vue'
 import {
@@ -83,6 +84,7 @@ function asyncPage(loader: () => Promise<{ default: Component }>) {
   })
 }
 const Protection = asyncPage(() => import('./Protection.vue'))
+const Updates = asyncPage(() => import('./Updates.vue'))
 const editor = ref<PageEditor>()
 const Security = asyncPage(() => import('./Security.vue'))
 const Monitor = asyncPage(() => import('./Monitor.vue'))
@@ -134,6 +136,7 @@ const menus = computed(() => {
     { id: 'users', title: '成员与权限', icon: Users, show: owner.value },
     { id: 'security', title: '安全中心', icon: LockKeyhole, show: true },
     { id: 'protection', title: '密钥与数据保护', icon: KeyRound, show: owner.value },
+    { id: 'updates', title: '自动更新', icon: CloudDownload, show: owner.value },
     { id: 'audit', title: '操作审计', icon: ScrollText, show: owner.value },
   ].filter((n) => n.show)
 })
@@ -366,6 +369,7 @@ async function savePassword() {
           :audit="current.id === 'audit'"
         />
         <Protection ref="editor" v-else-if="current.id === 'protection'" />
+        <Updates ref="editor" v-else-if="current.id === 'updates'" />
         <Security ref="editor" v-else-if="current.id === 'security'" />
         <UsersView v-else-if="current.id === 'users'" />
         <Backups v-else-if="current.id === 'backups'" />

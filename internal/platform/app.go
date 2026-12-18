@@ -40,6 +40,10 @@ type App struct {
 	authSlots        chan struct{}
 	powSlots         chan struct{}
 	jobs             jobState
+	updateMu         sync.Mutex
+	updateSeen       time.Time
+	updateHold       atomic.Bool
+	updateDir        string
 	maintenanceInfo  maintenanceStatus
 	health           healthWindow
 	healthState      monitorState
@@ -195,6 +199,34 @@ func (a *App) generation() string      { return filepath.Base(filepath.Dir(a.db.
 func (a *App) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stop = cancel
+	if os.Getenv("PROOFGATE_UPDATES") == "1" {
+		a.updateHold.Store(updateHeld())
+		report(a.startUpdateSocket(ctx, "/run/proofgate/updates.sock"))
+		if a.updateHold.Load() {
+			// During the probe only the authenticated progress API may run.
+			a.workers.Go(func() {
+				ticker := time.NewTicker(200 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+						if !updateHeld() {
+							a.updateHold.Store(false)
+							a.startWorkers(ctx)
+							return
+						}
+					}
+				}
+			})
+			return
+		}
+	}
+	a.startWorkers(ctx)
+}
+
+func (a *App) startWorkers(ctx context.Context) {
 	a.workers.Go(func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -366,6 +398,10 @@ func (a *App) Handler() http.Handler {
 	admin("POST /api/security/passkeys/start", a.keyStart)
 	admin("POST /api/security/passkeys/finish/{id}", a.keyFinish)
 	admin("GET /api/security", a.security)
+	admin("GET /api/updates", a.updates)
+	admin("GET /api/updates/history", a.updateHistory)
+	admin("POST /api/updates", a.updates)
+	admin("POST /api/updates/{action}", a.manualUpdate)
 	admin("POST /api/security/{action}", a.securityAction)
 	api("GET /api/session", a.session)
 	api("POST /api/logout", a.logout)
@@ -420,6 +456,10 @@ func (a *App) boundary(next http.Handler) http.Handler {
 	pub, _ := url.Parse(a.Origin)
 	admin, _ := url.Parse(a.AdminOrigin)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.updateHold.Load() && (r.Method != http.MethodGet || r.URL.Path != "/api/updates") {
+			fail(w, busy)
+			return
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")

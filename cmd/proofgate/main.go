@@ -36,8 +36,25 @@ func run() error {
 	flag.StringVar(&opts.Demo, "demo", "auto", "auto (loopback only), on or off")
 	flag.BoolVar(&opts.Recovery, "recover-owner", false, "open local owner recovery wizard and disable existing operators upon completion")
 	restore := flag.String("restore", "", "offline recovery from encrypted archive into NEW data directory")
+	rollback := flag.String("prepare-version-rollback", "", "prepare a confirmed Docker rollback while offline")
+	schema := flag.Bool("rollback-schema", false, "print the database schema fingerprint for this image")
+	check := flag.String("check-rollback-data", "", "test an isolated copy of current data with this image")
 	master := flag.String("master-key", "", "existing 32-byte master key file, mandatory for offline recovery")
 	flag.Parse()
+	if *schema {
+		hash, e := platform.RollbackSchema()
+		if e != nil {
+			return e
+		}
+		fmt.Println(hash)
+		return nil
+	}
+	if *check != "" {
+		return platform.CheckRollbackData(cfg.Data, *check, web.Assets())
+	}
+	if *rollback != "" {
+		return platform.PrepareVersionRollback(cfg.Data, *rollback)
+	}
 	if *restore != "" {
 		return platform.OfflineRestore(cfg.Data, *restore, *master)
 	}

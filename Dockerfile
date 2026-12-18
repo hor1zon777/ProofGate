@@ -1,8 +1,16 @@
+FROM alpine:3.23 AS updater
+RUN apk add --no-cache bash ca-certificates coreutils curl docker-cli docker-cli-buildx docker-cli-compose flock git su-exec tar \
+    && mkdir -p /run/proofgate && chown 10001:10001 /run/proofgate
+COPY scripts/docker-updater.sh /usr/local/bin/docker-updater.sh
+WORKDIR /workspace
+ENTRYPOINT ["/bin/bash", "/usr/local/bin/docker-updater.sh"]
+
 FROM node:24-bookworm-slim AS frontend
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ web/
+COPY CHANGELOG.md ./
 COPY examples/ examples/
 COPY tests/frameworks.ts tests/frameworks.ts
 RUN npm run build
@@ -21,8 +29,8 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/proofgate ./cmd/proofgate
 FROM alpine:3.23
 RUN addgroup -g 10001 proofgate \
     && adduser -D -H -u 10001 -G proofgate proofgate \
-    && mkdir -p /var/lib/proofgate/data \
-    && chown 10001:10001 /var/lib/proofgate/data \
+    && mkdir -p /var/lib/proofgate/data /run/proofgate \
+    && chown 10001:10001 /var/lib/proofgate/data /run/proofgate \
     && chmod 0700 /var/lib/proofgate/data
 COPY --from=backend /out/proofgate /usr/local/bin/proofgate
 COPY THIRD_PARTY_NOTICES.txt /usr/share/doc/proofgate/

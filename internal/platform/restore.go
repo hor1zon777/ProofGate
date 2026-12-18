@@ -120,14 +120,14 @@ func prepareCandidate(db *database, current string) error {
 		if current == "" {
 			_, e := t.Exec(`UPDATE users SET active=0;
     UPDATE key_versions SET fingerprint='',revoked=unixepoch() WHERE site!='';
-    DELETE FROM audit_files; DELETE FROM meta WHERE name IN ('audit-prune','integrity');
+    DELETE FROM audit_files; DELETE FROM meta WHERE name IN ('audit-prune','integrity','docker-updates');
     UPDATE sites SET active=0,secret_hash='',key_rev=key_rev+1;`)
 			return e
 		}
 		_, e := t.Exec(`DELETE FROM main.incidents;
     INSERT INTO main.incidents SELECT * FROM live.incidents;
-    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune');
-    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune');
+    DELETE FROM main.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune','docker-updates');
+    INSERT INTO main.meta SELECT * FROM live.meta WHERE name IN ('alert-policy','deployment','security','protection','audit-state','retention','integrity','field-version','audit-prune','docker-updates');
     DELETE FROM main.users;
     INSERT INTO main.users SELECT * FROM live.users;
     INSERT INTO main.user_profiles SELECT * FROM live.user_profiles;

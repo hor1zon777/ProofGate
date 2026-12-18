@@ -241,7 +241,7 @@ func (a *App) approved(ctx context.Context, p principal, action string, target a
 		}
 		required := s.Members
 		switch action {
-		case "restore":
+		case "restore", "update.rollback":
 			required = s.Restore
 		case "settings":
 			required = s.Members || s.Restore

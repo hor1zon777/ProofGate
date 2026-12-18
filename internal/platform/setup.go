@@ -83,6 +83,9 @@ func (a *App) Configure(d Deployment) (http.Handler, bool, error) {
 		return nil, false, err
 	}
 	if d.Recovery || (count == 0 && errors.Is(err, sql.ErrNoRows)) {
+		if updateHeld() {
+			return nil, false, errors.New("升级期间无法进入安装向导")
+		}
 		if d.Recovery {
 			if count == 0 {
 				return nil, false, errors.New("no existing accounts to recover")

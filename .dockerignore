@@ -4,6 +4,7 @@
 !go.sum
 !package.json
 !package-lock.json
+!CHANGELOG.md
 !cmd/
 !cmd/**
 !internal/
@@ -15,6 +16,8 @@
 !examples/*.vue
 !tests/
 !tests/frameworks.ts
+!scripts/
+!scripts/docker-updater.sh
 !THIRD_PARTY_NOTICES.txt
 web/dist/
 **/node_modules/

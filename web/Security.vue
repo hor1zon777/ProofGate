@@ -52,6 +52,7 @@ const actions: Record<string, string> = {
   settings: '修改安全设置',
   invite: '授予成员权限',
   restore: '恢复备份',
+  'update.rollback': '回滚 Docker 版本',
   toggle: '修改账户状态',
 }
 const statuses: Record<string, string> = {

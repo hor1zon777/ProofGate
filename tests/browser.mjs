@@ -87,7 +87,9 @@ try {
   let expectPinFailure = false
   let expectDeniedLogin = false
   let expectInvalidOTP = false
+  let interrupted = false
   page.on('console', (msg) => {
+    if (interrupted && msg.location().url === origin + '/api/updates' && msg.text().includes('503')) return
     if (
       expectInvalidOTP &&
       ['codes', 'settings'].some((action) => msg.location().url === origin + '/api/security/' + action) &&
@@ -150,6 +152,214 @@ try {
   await pasteOTP(digits)
   assert.equal(await otp.inputValue(), digits)
   await click('完成设置')
+  await page.locator('.trend canvas').waitFor()
+  await nav('自动更新')
+  await text('连接 Docker 更新服务')
+  await text('当前版本')
+  await text('最新版本')
+  assert.ok((await page.locator('.notes li').count()) > 0)
+  assert.equal(await button('检查更新').isDisabled(), true)
+  const updateSwitch = page.getByRole('switch', { name: '开启自动更新' })
+  assert.equal(await updateSwitch.isDisabled(), true)
+  assert.equal(await updateSwitch.getAttribute('aria-checked'), 'false')
+  await snap('updates-disconnected')
+  await click('升级历史')
+  await text('暂无升级记录。仅检查版本不会生成升级记录。')
+  await click('版本与计划')
+  const revision = 'c'.repeat(40)
+  const updatePlan = { enabled: false, time: '04:15', next: 0, last: 0, result: '' }
+  let checked = false
+  let previous = null
+  let historyItems = []
+  let updateEvents = []
+  await page.route('**/api/updates**', async (route) => {
+    if (interrupted) return route.fulfill({ status: 503, json: {} })
+    const body = route.request().postDataJSON()
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/history'))
+      return route.fulfill({ json: { items: historyItems, total: historyItems.length, page: 1 } })
+    if (path.endsWith('/rollback')) {
+      assert.deepEqual(body, { source: previous.id, code: '123456', mode: 'program' })
+      Object.assign(updatePlan, {
+        kind: 'rollback',
+        mode: body.mode,
+        result: 'queued',
+        enabled: false,
+        next: 0,
+      })
+      updateEvents = []
+    } else if (path.endsWith('/check')) {
+      assert.deepEqual(body, {})
+      checked = true
+      Object.assign(updatePlan, { kind: 'check', result: 'queued' })
+    } else if (path.endsWith('/upgrade')) {
+      assert.deepEqual(body, { tag: 'v1.11', revision, code: '123456' })
+      Object.assign(updatePlan, { kind: 'upgrade', result: 'running' })
+      updateEvents = ['checking', 'available', 'building', 'modules', 'frontend']
+    } else if (body) {
+      assert.equal(body.enabled, true)
+      assert.equal(body.time, '05:42')
+      assert.equal(body.code, '123456')
+      Object.assign(updatePlan, {
+        enabled: true,
+        time: body.time,
+        next: Date.parse('2026-12-19T05:42:00+08:00') / 1000,
+      })
+    } else if (checked && updatePlan.result === 'queued') {
+      Object.assign(updatePlan, {
+        latest: 'v1.11',
+        revision,
+        result: 'available',
+        notes: '- 增加手动检查更新和一键升级。\n- 仅升级到管理员确认过的版本。',
+        last: Date.parse('2026-12-18T21:30:00+08:00') / 1000,
+      })
+    }
+    await route.fulfill({
+      json: {
+        online: true,
+        previous,
+        events: updateEvents.map((code, i) => ({ code, at: updatePlan.last + i })),
+        plan: updatePlan,
+      },
+    })
+  })
+  await click('刷新数据')
+  await text('更新服务已连接')
+  await click('检查更新')
+  await text('等待更新服务')
+  await page.getByRole('status', { name: '任务进行中' }).waitFor()
+  assert.equal(await page.getByRole('progressbar').count(), 0)
+  assert.equal(await button('检查更新').isDisabled(), true)
+  await text('有新版本')
+  await text('增加手动检查更新和一键升级。')
+  assert.equal(await updateSwitch.getAttribute('aria-checked'), 'false')
+  await updateSwitch.click()
+  await page.locator('input[type=time]').fill('05:42')
+  await click('保存计划')
+  await pasteOTP('123456')
+  await click('确认保存')
+  await text('自动更新计划已保存')
+  assert.equal(await button('保存计划').isDisabled(), true)
+  await snap('updates')
+  await mobile()
+  await snap('updates-mobile')
+  await desktop()
+  await click('一键升级')
+  await page.getByRole('dialog', { name: '确认升级' }).getByText('v1.11', { exact: true }).waitFor()
+  await pasteOTP('123456')
+  await click('确认升级')
+  await text('已提交升级任务')
+  await text('正在升级')
+  const bar = page.getByRole('progressbar', { name: '升级步骤' })
+  assert.equal(await bar.getAttribute('max'), '7')
+  assert.equal(await bar.getAttribute('value'), '1')
+  await page.getByRole('log').getByText('编译控制台和验证组件').waitFor()
+  await snap('update-progress')
+  await mobile()
+  await snap('update-progress-mobile')
+  await desktop()
+  updateEvents.push('backend', 'export', 'built', 'stopping')
+  await text('升级步骤已完成 2 / 7')
+  assert.equal(await bar.getAttribute('value'), '2')
+  interrupted = true
+  await text('正在重新连接，恢复后补齐日志')
+  assert.equal(await bar.getAttribute('value'), '2')
+  interrupted = false
+  updateEvents.push(
+    'backup',
+    'verified',
+    'launch',
+    'health',
+    'health_error',
+    'rollback',
+    'restore',
+    'restart',
+    'verify_old',
+    'rolledback',
+  )
+  Object.assign(updatePlan, { enabled: false, next: 0, result: 'rolledback' })
+  await text('已回滚到旧版')
+  await text('回滚步骤已完成 4 / 4')
+  assert.equal(await page.getByRole('progressbar', { name: '回滚步骤' }).getAttribute('value'), '4')
+  assert.equal(await updateSwitch.getAttribute('aria-checked'), 'false')
+  await snap('update-rollback')
+  const started = updatePlan.last
+  const historyEvents = updateEvents.map((code, i) => ({ code, at: started + i }))
+  previous = { id: 'abcd1234efgh5678', before: 'v1.9.1', after: releaseVersion, snapshot: started - 86415 }
+  historyItems = [
+    {
+      id: 'oooo1234ssss5678',
+      before: releaseVersion,
+      after: releaseVersion,
+      target: 'v1.11',
+      revision,
+      kind: 'auto',
+      result: 'rolledback',
+      started,
+      finished: started + 110,
+      snapshot: started + 8,
+      events: historyEvents,
+    },
+    {
+      ...previous,
+      target: releaseVersion,
+      revision,
+      kind: 'upgrade',
+      result: 'updated',
+      started: started - 86500,
+      finished: started - 86400,
+      events: historyEvents
+        .slice(0, 13)
+        .concat([
+          { code: 'activate', at: started + 14 },
+          { code: 'complete', at: started + 15 },
+        ])
+        .map((e) => ({ ...e, at: e.at - 86500 })),
+    },
+    {
+      id: 'aaaa1234kkkk5678',
+      before: 'v1.9',
+      after: 'v1.9.1',
+      target: 'v1.9.1',
+      kind: 'auto',
+      result: 'updated',
+      started: started - 864000,
+      finished: started - 863960,
+      events: [],
+    },
+  ]
+  await click('刷新数据')
+  await button('一键回滚').waitFor()
+  await click('升级历史')
+  await text('已自动回滚')
+  await text('1 分 50 秒')
+  await snap('update-history')
+  await mobile()
+  await snap('update-history-mobile')
+  await desktop()
+  await button('详细日志').first().click()
+  const details = page.getByRole('dialog', { name: '升级详情' })
+  await details.getByText('新版健康检查超时', { exact: true }).waitFor()
+  await snap('update-history-details')
+  await details.getByRole('button', { name: '关闭' }).click()
+  await click('一键回滚')
+  await page.getByRole('dialog', { name: '确认版本回滚' }).getByText('v1.9.1', { exact: true }).waitFor()
+  const programOnly = page.getByRole('radio', { name: '仅回滚程序' })
+  assert.equal(await programOnly.isChecked(), true)
+  await page.getByRole('radio', { name: '回滚程序并恢复备份' }).check()
+  await page.getByText(/新增的站点配置和业务记录不会自动合并/).waitFor()
+  await snap('update-manual-rollback')
+  await programOnly.check()
+  await snap('update-program-rollback')
+  await mobile()
+  await snap('update-program-mobile')
+  await desktop()
+  await pasteOTP('123456')
+  await click('确认回滚')
+  await text('已提交回滚任务')
+  await text('等待更新服务')
+  await page.unroute('**/api/updates**')
+  await nav('数据总览')
   await page.locator('.trend canvas').waitFor()
   const avatar = button('账户菜单')
   const accountMenu = page.getByRole('menu')

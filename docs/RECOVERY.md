@@ -1,5 +1,31 @@
 # 备份与故障恢复手册
 
+<a id="docker-update"></a>
+## Docker 自动更新故障处理
+
+先在「系统管理 → 自动更新」关闭并保存[更新计划](../README.md#docker-update)。如果控制台不可用，确认更新服务已结束当前升级后运行 `docker compose --profile updates stop updater`。在部署目录执行 `docker compose --profile updates ps -a` 和 `docker compose --profile updates logs --tail=100 proofgate updater`。
+
+- 构建失败时旧容器继续运行。如果停服后复制数据失败，脚本尝试重新启动旧容器。确认服务已恢复，检查磁盘空间、卷名和访问权限后再试。
+- 「已回滚到旧版」表示旧镜像已配合停服时的备份重新启动并通过检查。定时更新已关闭。请复查站点、登录和业务核验，排查失败原因后再启用。新版写过的数据保留在 `proofgate-state` 卷内的 `failed-任务编号/`，包含主密钥和数据库，不会自动删除。确认不再需要排查或对账后再按本机数据保留策略清理。
+- `backups/docker-update/pending` 记录升级提交、旧镜像和任务编号。正常升级和回滚完成后会自动清除。切换时更新容器异常退出，可在确认没有其他升级进程后重启 `updater`。它只在 `armed`、`update-events` 卷内的 `hold`、旧镜像和源码提交均匹配时尝试恢复。若已进入恢复阶段（存在 `recovering`），不会重复覆盖数据。
+- 持续显示「升级暂停」或服务不能启动时，请先保留完整数据卷、更新日志和 `backups/docker-update/`。不要直接删除 `hold` 或 `pending`，也不要将旧镜像指向新版写过的数据。检查磁盘空间、卷占用及 `restore-任务编号/` 和 `failed-任务编号/`，必要时按下文用独立卷进行恢复。
+- 升级后需保留当前业务数据时，在「升级历史 → 一键回滚」选择「仅回滚程序」。若显示「兼容性检查未通过」，请看执行日志。结构比对失败时原服务继续运行。若隔离副本检查失败，更新服务会尝试重启原容器。检查目标镜像是否支持检查命令、数据库结构是否匹配、可用空间和审计副本是否完整。不要强制用旧程序打开不兼容的数据库。
+- 仅在接受业务数据回到指定时间点时选择「回滚程序并恢复备份」。此方式会核对升级前备份的 SHA-256。旧版无法同步现行权限、审计链或去重信息时会中止，尝试用本次停服副本恢复原服务。出现「回滚失败」时请核实实际运行版本和业务数据。
+- 如需离线恢复，先隔离流量、停止服务，完整保留当前卷和切换后的业务记录。**请勿混用两组副本。** 最近一次成功升级的回滚点使用 `proofgate:previous` 和 `backups/docker-update/state.tar`。正在执行或中断的切换使用 `proofgate:recovery` 和 `backups/docker-update/pending.tar`，镜像 ID 应与 `pending` 中记录的一致。文件均含主密钥、数据库、日志和本机备份，不能作为加密备份上传或通过控制台导入。
+
+以下以最近一次成功升级的回滚点为例，把旧数据解包到独立新卷。保留原卷用于排查与对账。如果要恢复中断任务的停服副本，须把下文镜像和文件同时改为对应的 `proofgate:recovery` 与 `pending.tar`。离线解包会恢复备份时的授权状态，开放流量前务必复核期间的权限变动和凭据撤销记录。
+
+```bash
+docker image inspect -f '{{.Id}}' proofgate:previous
+restore_volume=$(docker volume create) &&
+  docker run --rm -i --network none --user 0:0 \
+    -v "$restore_volume:/var/lib/proofgate" --entrypoint tar proofgate:previous \
+    -C /var/lib/proofgate -xpf - < backups/docker-update/state.tar &&
+  echo "恢复卷 $restore_volume"
+```
+
+在隔离环境中将 Compose 的 `services.proofgate.image` 设为 `proofgate:previous`，将 `volumes.state.name` 设为上面输出的新卷名。使用独立的 Compose 项目名，以免复用之前的控制卷和暂停标记。确保端口未占用后执行 `docker compose -p proofgate-recovery up -d --no-build --pull never proofgate`。确认账户、密钥、站点和核验正常，再处理切换之后产生的业务记录。回退期间保持自动更新关闭，重新启用前先恢复与运行版本一致的源码和标准部署配置。
+
 ## 从 v1.0 至 v1.9.1 升级
 
 1. 在旧版本中生成并校验新备份，保存库外主密钥和启动配置，记下旧服务实际数据目录的绝对路径。若尚未绑定管理员，先确认可以访问本机的初始设置文件。

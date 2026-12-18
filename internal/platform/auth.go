@@ -130,7 +130,7 @@ func (a *App) auth(r *http.Request) (principal, error) {
 	if e != nil {
 		return p, e
 	}
-	if seen < stamp()-min(60, s.Idle*10) && r.URL.RawQuery != "count=1" {
+	if seen < stamp()-min(60, s.Idle*10) && r.URL.RawQuery != "count=1" && !a.updateHold.Load() {
 		_, e = a.db.write.ExecContext(r.Context(), "UPDATE sessions SET seen=? WHERE digest=?", stamp(), hash)
 	}
 	return p, e
