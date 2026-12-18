@@ -14,6 +14,7 @@ import Simulation from './Simulation.vue'
 function deferMerge() {
   window.location.hash = '#dashboard'
 }
+const otp = ref<InstanceType<typeof OTP>>()
 const code = ref('')
 type RecordItem = { actor: string; at: number; policy: string; version: number }
 type BanItem = { id: string; kind: string; subject: string; note: string; until_at: number }
@@ -346,6 +347,7 @@ function open(m: string) {
   }
 }
 async function commit() {
+  if (pending.value) return
   const s = site.value
   if (!s) return
   pending.value = true
@@ -361,6 +363,7 @@ async function commit() {
         return
       const policy = candidate()
       await api('sites/' + s.id, { ...s, policy, code: code.value })
+      await otp.value?.showSuccess()
       await refreshSites()
       reset()
       notify('策略已发布')
@@ -368,6 +371,7 @@ async function commit() {
     modal.value = ''
     await load()
   } catch (e) {
+    otp.value?.showError(e)
     if (e instanceof APIError && e.code === 'stale' && !savingError.value) {
       save()
       try {
@@ -789,7 +793,12 @@ function showHistory(record: RecordItem) {
             </template>
             <p v-else-if="!error">正在回放历史决策…</p>
           </div>
-          <OTP v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)" v-model="code" />
+          <OTP
+            ref="otp"
+            :disabled="pending"
+            v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)"
+            v-model="code"
+          />
           <p v-if="canEdit" class="notice warn">
             <CircleHelp />
             新策略会立即生效，进行中的验证需重新开始。回滚仅恢复风控参数，不改变站点来源和密钥。
@@ -797,7 +806,7 @@ function showHistory(record: RecordItem) {
         </template>
         <div v-if="error" class="notice danger">{{ error }}</div>
         <div class="form-actions">
-          <button class="btn" type="button" @click="open('')">关闭</button>
+          <button class="btn" type="button" :disabled="pending" @click="open('')">关闭</button>
           <button
             v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)"
             class="btn primary"

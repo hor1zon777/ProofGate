@@ -73,7 +73,17 @@ try {
   const page = (screen = await context.newPage())
   page.setDefaultTimeout(9000)
   page.on('pageerror', (e) => errors.push(e.message))
+  let expectDeniedLogin = false
+  let expectInvalidOTP = false
   page.on('console', (msg) => {
+    if (
+      expectInvalidOTP &&
+      msg.location().url === origin + '/api/security/codes' &&
+      msg.text().includes('400')
+    )
+      return
+    if (expectDeniedLogin && msg.location().url === origin + '/api/login' && msg.text().includes('401'))
+      return
     if (msg.type() === 'error') errors.push(msg.text().slice(0, 200))
   })
   const button = (name) => page.getByRole('button', { name, exact: true })
@@ -104,16 +114,85 @@ try {
   const key = await page.locator('.enroll code').textContent()
   const password = randomBytes(20).toString('hex')
   await page.locator('input[type=password]').fill(password)
-  await page.locator('input[inputmode=numeric]').fill(totp(key, -1))
+  const otp = page.locator('.otp-row input[type=text][inputmode=numeric][autocomplete=one-time-code]')
+  await otp.focus()
+  assert.equal(await page.locator('.otp-row input').count(), 1)
+  assert.equal(await page.locator('.otp-group').count(), 2)
+  assert.equal(await page.locator('.otp-slot').count(), 6)
+  await page.keyboard.type('0x2')
+  assert.equal(await otp.inputValue(), '02')
+  await page.locator('.otp-slot').nth(2).locator('.otp-caret').waitFor()
+  await otp.selectText()
+  const digits = totp(key, -1)
+  async function pasteOTP(digits) {
+    await otp.evaluate((input, code) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', code.slice(0, 3) + '-' + code.slice(3))
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    }, digits)
+  }
+  await pasteOTP(digits)
+  assert.equal(await otp.inputValue(), digits)
   await click('完成设置')
   await page.locator('.trend canvas').waitFor()
   await nav('安全中心')
   await click('生成恢复码')
-  await page.locator('dialog input').fill(totp(key))
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('.otp-row input').focus()
+  assert.equal(await dialog.locator('.otp-slot').count(), 6)
+  await dialog.locator('.otp-caret').waitFor()
+  const adminOTP = dialog.getByLabel('动态口令', { exact: true })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  expectInvalidOTP = true
+  await page.route(
+    '**/api/security/codes',
+    (route) =>
+      route.fulfill({ status: 400, json: { code: 'invalid_code', message: '请输入新的动态口令' } }),
+    { times: 1 },
+  )
+  await adminOTP.fill('123456')
+  await click('确认生成恢复码')
+  await dialog.locator('.otp-invalid .otp-slot').first().locator('.otp-caret').waitFor()
+  expectInvalidOTP = false
+  assert.equal(await adminOTP.inputValue(), '')
+  assert.ok(await adminOTP.evaluate((input) => document.activeElement === input))
+  assert.equal(await dialog.locator('.otp-invalid .otp-slot').count(), 6)
+  assert.equal(
+    await dialog.locator('.otp-invalid').evaluate((el) => getComputedStyle(el).animationName),
+    'otp-shake',
+  )
+  const retryCode = totp(key)
+  await page.keyboard.type(retryCode[0])
+  await dialog.locator('.otp-invalid').waitFor({ state: 'detached' })
+  await page.keyboard.type(retryCode.slice(1))
+  assert.equal(await adminOTP.inputValue(), retryCode)
+  assert.ok(await adminOTP.isEnabled())
+  await page.route(
+    '**/api/security/codes',
+    async (route) => {
+      assert.ok(await adminOTP.isDisabled())
+      assert.ok(await button('使用恢复码').isDisabled())
+      assert.ok(await button('确认生成恢复码').isDisabled())
+      await route.continue()
+    },
+    { times: 1 },
+  )
   const firstMFA = Date.now()
   await click('确认生成恢复码')
+  await dialog.locator('.otp-confirmed').waitFor()
+  assert.ok(await adminOTP.isDisabled())
+  assert.equal(await dialog.locator('.otp-success .otp-slot').count(), 6)
+  assert.equal(
+    await dialog.locator('.otp-confirmed path').evaluate((el) => getComputedStyle(el).animationName),
+    'draw-check',
+  )
   const codes = (await page.locator('dialog pre').innerText()).trim().split('\n')
   assert.equal(codes.length, 10)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  async function enterRecoveryCode() {
+    await dialog.getByRole('button', { name: '使用恢复码' }).click()
+    await dialog.getByLabel('一次性恢复码', { exact: true }).fill(codes.pop())
+  }
   await click('已保存恢复码')
   const cdp = await context.newCDPSession(page)
   await cdp.send('WebAuthn.enable')
@@ -131,14 +210,15 @@ try {
   const first = await authenticator()
   await click('绑定通行密钥')
   await page.getByLabel('验证器名称').fill('设备 A')
-  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await enterRecoveryCode()
   await click('确认绑定通行密钥')
+  await dialog.locator('.otp-success > input:disabled').waitFor()
   await text('设备 A')
   await cdp.send('WebAuthn.removeVirtualAuthenticator', first)
   await authenticator()
   await click('绑定通行密钥')
   await page.getByLabel('验证器名称').fill('设备 B')
-  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await enterRecoveryCode()
   await click('确认绑定通行密钥')
   await text('设备 B')
   await snap('security')
@@ -355,7 +435,7 @@ try {
   await page.getByLabel('策略生效比例', { exact: false }).fill('100')
   await work.fill('320')
   await click('发布策略')
-  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await enterRecoveryCode()
   await text('发布前评估 · 近 7 天全部动作')
   await click('确认发布')
   await page.getByText(/v3 · 运行中/).waitFor()
@@ -399,7 +479,7 @@ try {
   await page.getByText('正常 / —', { exact: true }).first().waitFor()
   await click('版本历史')
   await page.getByText('查看与回滚').first().click()
-  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await enterRecoveryCode()
   await click('回滚到此版本')
   await page.getByText(/v4 · 运行中/).waitFor()
   await click('封禁名单')
@@ -417,7 +497,7 @@ try {
     await page.getByLabel('算法版本', { exact: true }).selectOption('2')
     await page.getByLabel('移动端低功耗模式').check()
     await click('发布策略')
-    await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+    await enterRecoveryCode()
     await text('发布前评估 · 近 7 天全部动作')
     await click('确认发布')
     await text('v' + ver + ' · 运行中')
@@ -632,17 +712,65 @@ try {
   await click('继续正式恢复')
   const confirmation = await page.locator('dialog code').textContent()
   await page.locator('dialog input').first().fill(confirmation)
-  await page.locator('dialog input').last().fill(codes.pop())
+  await enterRecoveryCode()
   // The real account limiter admits eight immediate reauths and refills
   // one every 15 seconds. Let requests nine and ten earn their slots.
   await page.waitForTimeout(Math.max(0, firstMFA + 16000 - Date.now()))
   await click('确认正式恢复')
   await text('登录控制台')
   await snap('login')
+  await click('使用恢复码')
+  await page.getByLabel('一次性恢复码', { exact: true }).fill('a'.repeat(22))
+  await click('使用动态口令')
+  assert.equal(await otp.inputValue(), '')
   await page.getByPlaceholder('输入管理员账号').fill('admin')
   await page.locator('input[type=password]').fill(password)
-  await page.locator('input[inputmode=numeric]').fill(totp(key, 1))
-  await click('登录')
+  expectDeniedLogin = true
+  await page.route(
+    '**/api/login',
+    async (route) => {
+      await page.locator('.otp-row input:disabled').waitFor()
+      assert.ok(await button('使用恢复码').isDisabled())
+      assert.ok(await page.locator('input[type=password]').isDisabled())
+      await route.fulfill({ status: 401, json: { code: 'access_denied', message: '动态口令验证失败' } })
+    },
+    { times: 1 },
+  )
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await otp.pressSequentially('123456')
+  await text('动态口令验证失败')
+  expectDeniedLogin = false
+  await page.locator('.otp-slot').first().locator('.otp-caret').waitFor()
+  assert.equal(await otp.inputValue(), '')
+  assert.ok(await otp.evaluate((input) => document.activeElement === input))
+  const failedRow = page.locator('.otp-invalid')
+  await failedRow.waitFor()
+  assert.equal(await failedRow.evaluate((el) => getComputedStyle(el).animationName), 'otp-shake')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await failedRow.evaluate((el) => getComputedStyle(el).animationName), 'none')
+  const borders = await failedRow
+    .locator('.otp-slot')
+    .evaluateAll((slots) => slots.map((slot) => getComputedStyle(slot).borderColor))
+  assert.deepEqual(borders, Array(6).fill('rgb(194, 57, 71)'))
+  await page.keyboard.press('0')
+  await failedRow.waitFor({ state: 'detached' })
+  assert.equal(await otp.getAttribute('aria-invalid'), 'false')
+  await page.keyboard.press('Backspace')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await pasteOTP(totp(key, 1))
+  await text('验证成功')
+  assert.ok(await otp.isDisabled())
+  const otpCheck = page.locator('.otp-confirmed path')
+  assert.equal(await otpCheck.evaluate((el) => getComputedStyle(el).animationName), 'draw-check')
+  const verified = page.locator('.otp-success .otp-slot')
+  await verified.evaluateAll((slots) =>
+    Promise.all(slots.flatMap((slot) => slot.getAnimations().map((a) => a.finished))),
+  )
+  assert.deepEqual(
+    await verified.evaluateAll((slots) => slots.map((slot) => getComputedStyle(slot).borderColor)),
+    Array(6).fill('rgb(7, 131, 106)'),
+  )
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.locator('.trend canvas').waitFor()
   await nav('密钥与数据保护')
   await text('挑战签名 v1')
@@ -654,7 +782,7 @@ try {
   await desktop()
   await click('轮换内部密钥')
   await page.getByLabel('密钥用途').selectOption('archive')
-  await page.locator('dialog input[inputmode=numeric]').fill(codes.pop())
+  await enterRecoveryCode()
   await page.waitForTimeout(Math.max(0, firstMFA + 31000 - Date.now()))
   await click('确认轮换内部密钥')
   await text('备份加密 v2')

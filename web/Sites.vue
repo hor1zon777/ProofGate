@@ -20,6 +20,7 @@ import {
 import { app, api, owner, canKey, refreshSites, copy, notify, time, errorText, type Site } from './app'
 import Modal from './Modal.vue'
 import Appearance from './Appearance.vue'
+const otp = ref<InstanceType<typeof OTP>>()
 const branded = ref<Site>()
 import OTP from './OTP.vue'
 import KeyList from './KeyList.vue'
@@ -85,6 +86,7 @@ function lines(raw: string) {
   ]
 }
 async function submit() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -110,6 +112,7 @@ async function submit() {
         policy: { ...s.policy, overrides },
         active: form.value.active,
       })
+      await otp.value?.showSuccess()
       mode.value = ''
       notify('站点配置已保存')
     } else if (s) {
@@ -125,6 +128,7 @@ async function submit() {
             }
           : {}),
       })
+      await otp.value?.showSuccess()
       if (result.secret) {
         secret.value = result.secret
         mode.value = 'secret'
@@ -135,6 +139,7 @@ async function submit() {
     }
     await refreshSites()
   } catch (e) {
+    otp.value?.showError(e)
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -297,7 +302,7 @@ async function saveKey() {
             @click="form.active = !form.active"
           ></button>
         </div>
-        <OTP v-if="mode === 'edit'" v-model="code" />
+        <OTP ref="otp" :disabled="busy" v-if="mode === 'edit'" v-model="code" />
         <p v-if="mode === 'edit'" class="notice warn">
           保存后将更新策略版本，所有未完成的验证需要重新开始。
         </p>
@@ -336,11 +341,11 @@ async function saveKey() {
           </div>
           <p class="small">至少选择一项。立即生效且重叠期为 0 时，未完成的验证也会失效。</p>
         </template>
-        <OTP v-model="code" />
+        <OTP ref="otp" :disabled="busy" v-model="code" />
       </template>
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button class="btn" type="button" @click="open('')">取消</button>
+        <button class="btn" type="button" :disabled="busy" @click="open('')">取消</button>
         <button
           :class="['btn', mode === 'revoke' ? 'destructive' : 'primary']"
           :disabled="busy || (mode === 'key' && !permissions.length)"

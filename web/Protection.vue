@@ -12,6 +12,7 @@ type Status = {
   check: { at: number; database: boolean; audit: boolean; detail: string }
   retention: { online: number; copies: number; months: number }
 }
+const otp = ref<InstanceType<typeof OTP>>()
 const info = ref<Status>(),
   error = ref(''),
   mode = ref(''),
@@ -55,6 +56,7 @@ function open(action = '') {
   overlap.value = 5
 }
 async function submit() {
+  if (busy.value) return
   if (!info.value) return
   busy.value = true
   error.value = ''
@@ -85,9 +87,11 @@ async function submit() {
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 10000)
     }
+    await otp.value?.showSuccess()
     open()
     await load()
   } catch (e) {
+    otp.value?.showError(e)
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -232,10 +236,10 @@ async function submit() {
         </label>
       </template>
       <p v-else-if="mode !== 'rotation'">导出文件为 JSON 格式，请仅保存至受控目录。</p>
-      <OTP v-model="code" />
+      <OTP ref="otp" :disabled="busy" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" @click="open()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="open()">取消</button>
         <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
       </div>
     </form>

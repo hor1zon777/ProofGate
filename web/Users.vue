@@ -5,6 +5,7 @@ import { api, app, roleName, roleGrants, notify, siteLabel, time, errorText, typ
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
 type Member = User & { active: number; last_login: number; expires: number }
+const otp = ref<InstanceType<typeof OTP>>()
 const list = ref<Member[]>([]),
   error = ref(''),
   formError = ref(''),
@@ -36,6 +37,7 @@ function open(m: string, u?: Member) {
   grants.value = []
 }
 async function submit() {
+  if (busy.value) return
   busy.value = true
   formError.value = ''
   try {
@@ -48,6 +50,7 @@ async function submit() {
         code: code.value,
       }
       const v = await api<{ link: string }>('users/invite', body)
+      await otp.value?.showSuccess()
       link.value = v.link
       mode.value = 'result'
     } else if (member.value) {
@@ -56,11 +59,13 @@ async function submit() {
         'users/' + m.id + (m.active === -1 ? '/revoke' : '/toggle'),
         m.active === -1 ? {} : { code: code.value, active: !m.active },
       )
+      await otp.value?.showSuccess()
       open('')
       notify('成员状态已更新')
     }
     await load()
   } catch (e) {
+    otp.value?.showError(e)
     formError.value = errorText(e)
   } finally {
     busy.value = false
@@ -195,14 +200,14 @@ onMounted(load)
             </template>
           </div>
         </template>
-        <OTP v-model="code" />
+        <OTP ref="otp" :disabled="busy" v-model="code" />
       </template>
       <template v-else-if="mode === 'toggle' && member">
         <div class="notice warn">
           确认{{ member.active === -1 ? '撤回邀请' : member.active ? '停用账户' : '启用账户' }}
           {{ member.name }} 吗？{{ member.active === 1 ? '该用户将在所有设备退出登录。' : '' }}
         </div>
-        <OTP v-if="member.active !== -1" v-model="code" />
+        <OTP ref="otp" :disabled="busy" v-if="member.active !== -1" v-model="code" />
       </template>
       <template v-else>
         <div class="notice warn">
@@ -212,7 +217,7 @@ onMounted(load)
       </template>
       <div class="notice danger" v-if="formError">{{ formError }}</div>
       <div class="form-actions">
-        <button class="btn" type="button" @click="open('')">
+        <button class="btn" type="button" :disabled="busy" @click="open('')">
           {{ mode === 'result' ? '关闭' : '取消' }}
         </button>
         <button class="btn primary" v-if="mode !== 'result'" :disabled="busy">

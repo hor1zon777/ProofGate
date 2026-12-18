@@ -89,6 +89,7 @@ interface Preview {
   instance: string
   changes: { id: string; name: string; state: string; before: number; after: number; review?: boolean }[]
 }
+const otp = ref<InstanceType<typeof OTP>>()
 const titles: Record<string, string> = {
   manual: '立即备份',
   auto: '自动备份',
@@ -190,6 +191,7 @@ function pick(e: Event) {
   upload.value = (e.target as HTMLInputElement).files?.[0]
 }
 async function submit() {
+  if (working.value) return
   const id = current.value?.id
   const action = mode.value
   const endpoint = 'backups/' + id + '/' + action
@@ -251,10 +253,12 @@ async function submit() {
       await api(endpoint, { code: code.value, confirm: confirm.value, pinned: !current.value?.pinned })
       result = action === 'check' ? '备份完整性和外键检查均通过' : titles[action] + '已完成'
     }
+    await otp.value?.showSuccess()
     open()
     feedback.value = result
     await load()
   } catch (e) {
+    otp.value?.showError(e)
     if (e instanceof DOMException && e.name === 'AbortError') return
     error.value = errorText(e)
   } finally {
@@ -667,7 +671,7 @@ function doNow(action: string, item: Item) {
         <p v-if="mode === 'delete'" class="notice warn">
           将永久删除这份本地备份。最后一份可用备份受到保护，异机副本不受影响。
         </p>
-        <OTP v-model="code" />
+        <OTP ref="otp" :disabled="working" v-model="code" />
       </template>
       <div class="row muted" v-if="working">
         <LoaderCircle class="spin" />

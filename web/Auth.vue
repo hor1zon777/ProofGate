@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import OTP from './OTP.vue'
 import QrcodeVue from 'qrcode.vue'
 import { passkey } from './passkey'
 import VersionBadge from './VersionBadge.vue'
@@ -15,8 +16,10 @@ import {
 } from '@lucide/vue'
 import { api, app, errorText } from './app'
 
+const otp = ref<InstanceType<typeof OTP>>()
 const props = defineProps<{ token: string }>()
 const emit = defineEmits<{ done: [] }>()
+const loginForm = ref<HTMLFormElement>()
 const password = ref(''),
   code = ref(''),
   name = ref(app.recovery ? '' : app.setup ? 'admin' : ''),
@@ -62,7 +65,12 @@ async function withKey() {
     busy.value = false
   }
 }
+function submitLoginOnComplete() {
+  if (app.setup || invite.value || busy.value || !name.value || !password.value) return
+  loginForm.value?.requestSubmit()
+}
 async function submit() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -90,11 +98,15 @@ async function submit() {
         return
       }
     } else if (invite.value) await api('register', { ...form, token: props.token })
-    else await api('login', form)
+    else {
+      await api('login', form)
+      if (form.code.length === 6) await otp.value?.showSuccess()
+    }
     password.value = ''
     code.value = ''
     emit('done')
   } catch (e) {
+    otp.value?.showError(e, !app.setup && !invite.value)
     error.value = errorText(e)
     code.value = ''
   } finally {
@@ -263,7 +275,7 @@ async function copyKey() {
             <ArrowRight v-else />
           </button>
         </form>
-        <form v-else class="stack" @submit.prevent="submit">
+        <form v-else ref="loginForm" class="stack" @submit.prevent="submit">
           <button v-if="app.setup" type="button" class="link" @click="back">
             <ArrowLeft />
             第 2 步，共 2 步 · 返回修改配置
@@ -291,13 +303,20 @@ async function copyKey() {
           </div>
           <label v-else class="field">
             账号
-            <input v-model.trim="name" autocomplete="username" placeholder="输入管理员账号" required />
+            <input
+              v-model.trim="name"
+              :disabled="busy"
+              autocomplete="username"
+              placeholder="输入管理员账号"
+              required
+            />
           </label>
           <label class="field">
             {{ invite ? '设置密码' : '密码' }}
             <span class="password-input">
               <input
                 v-model="password"
+                :disabled="busy"
                 :type="visible ? 'text' : 'password'"
                 :autocomplete="invite ? 'new-password' : 'current-password'"
                 :placeholder="invite ? '至少 12 个字符' : '输入登录密码'"
@@ -306,6 +325,7 @@ async function copyKey() {
               />
               <button
                 type="button"
+                :disabled="busy"
                 @click="visible = !visible"
                 :aria-label="visible ? '隐藏密码' : '显示密码'"
               >
@@ -314,19 +334,13 @@ async function copyKey() {
               </button>
             </span>
           </label>
-          <label class="field">
-            动态口令
-            <input
-              v-model.trim="code"
-              type="text"
-              inputmode="numeric"
-              :pattern="invite ? '[0-9]{6}' : '[0-9]{6}|[A-Za-z0-9_\\-]{22}'"
-              autocomplete="one-time-code"
-              maxlength="22"
-              :placeholder="invite ? '输入验证器中的 6 位口令' : '6 位口令或一次性恢复码'"
-              required
-            />
-          </label>
+          <OTP
+            ref="otp"
+            v-model="code"
+            :disabled="busy"
+            :otp-only="!!invite"
+            @complete="submitLoginOnComplete"
+          />
           <button class="btn primary big" :disabled="busy">
             <LoaderCircle class="spin" v-if="busy" />
             {{ invite ? '完成设置' : '登录' }}

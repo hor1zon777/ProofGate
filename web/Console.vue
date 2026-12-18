@@ -36,6 +36,7 @@ import Logs from './Logs.vue'
 import UsersView from './Users.vue'
 import Backups from './Backups.vue'
 
+const otp = ref<InstanceType<typeof OTP>>()
 const Protection = defineAsyncComponent(() => import('./Protection.vue'))
 const editor = ref<InstanceType<typeof PolicyView>>()
 const Security = defineAsyncComponent(() => import('./Security.vue'))
@@ -154,13 +155,16 @@ function changePwd() {
   showPassword.value = true
 }
 async function savePassword() {
+  if (pending.value) return
   pending.value = true
   try {
     await api('password', password.value)
+    await otp.value?.showSuccess()
     showPassword.value = false
     app.user = null
     app.sites = []
   } catch (e) {
+    otp.value?.showError(e)
     passwordError.value = errorText(e)
   } finally {
     pending.value = false
@@ -326,11 +330,11 @@ async function savePassword() {
             required
           />
         </label>
-        <OTP v-model="password.code" />
+        <OTP ref="otp" :disabled="pending" v-model="password.code" />
         <p class="small">密码修改后，所有设备需要重新登录。</p>
         <div v-if="passwordError" class="notice danger">{{ passwordError }}</div>
         <div class="form-actions">
-          <button class="btn" type="button" @click="showPassword = false">取消</button>
+          <button class="btn" type="button" :disabled="pending" @click="showPassword = false">取消</button>
           <button class="btn primary" :disabled="pending">确认修改</button>
         </div>
       </form>

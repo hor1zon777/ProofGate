@@ -1,0 +1,111 @@
+.otp-row,
+.otp-group {
+  display: flex;
+  align-items: center;
+  gap: clamp(5px, 2vw, 10px);
+}
+.otp-group {
+  flex: 1;
+  min-width: 0;
+}
+.otp-slot {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 50px;
+  border: 1px solid #d8dfeb;
+  border-radius: 9px;
+  background: white;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--fast),
+    box-shadow var(--fast);
+}
+.otp-slot[data-active='true'] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px #315af124;
+}
+.otp-separator {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--soft);
+}
+.otp-caret {
+  width: 1px;
+  height: 23px;
+  background: var(--fg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .otp-caret {
+    animation: otp-blink 1.1s ease-in-out infinite;
+  }
+}
+@keyframes otp-blink {
+  0%,
+  40%,
+  100% {
+    opacity: 1;
+  }
+  50%,
+  90% {
+    opacity: 0;
+  }
+}
+
+.otp-invalid .otp-slot {
+  border-color: var(--bad);
+}
+.otp-invalid .otp-slot[data-active='true'] {
+  box-shadow: 0 0 0 3px #c239471f;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .otp-invalid {
+    animation: otp-shake 300ms ease-in-out;
+  }
+}
+@keyframes otp-shake {
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+/* Keep the transparent input from covering the slots when the fieldset is disabled. */
+.otp-row input:disabled {
+  background: transparent !important;
+  opacity: 0 !important;
+}
+.otp-success .otp-slot {
+  border-color: var(--green);
+  color: var(--green);
+  background: #f1fbf7;
+  box-shadow: none;
+}
+.otp-confirmed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+  font-size: 13px;
+}
+.otp-confirmed svg {
+  width: 18px;
+  height: 18px;
+  animation: confirm 280ms var(--ease-out);
+}
+.otp-confirmed path {
+  stroke-dasharray: 1;
+  animation: draw-check 240ms 70ms var(--ease-out) backwards;
+}

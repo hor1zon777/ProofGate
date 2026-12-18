@@ -35,6 +35,7 @@ type Security = {
     eligible: number
   }[]
 }
+const otp = ref<InstanceType<typeof OTP>>()
 const methods: Record<string, string> = {
   totp: '动态口令',
   activation: '激活账户',
@@ -89,11 +90,14 @@ function open(action = '', target = '', text = '') {
   codes.value = []
 }
 async function submit() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
-    if (mode.value === 'bind') await passkey(label.value, code.value)
-    else {
+    if (mode.value === 'bind') {
+      await passkey(label.value, code.value)
+      await otp.value?.showSuccess()
+    } else {
       const response = await api<{ codes?: string[] }>('security/' + mode.value, {
         id: id.value,
         code: code.value,
@@ -101,6 +105,7 @@ async function submit() {
         confirm: confirm.value,
         settings: mode.value === 'settings' ? data.value?.settings : undefined,
       })
+      await otp.value?.showSuccess()
       if (response.codes) {
         codes.value = response.codes
         mode.value = 'show'
@@ -119,6 +124,7 @@ async function submit() {
     notify('安全中心已更新')
     await load()
   } catch (e) {
+    otp.value?.showError(e)
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -333,10 +339,10 @@ onMounted(load)
         <code style="overflow-wrap: anywhere">{{ id }}</code>
         <input v-model.trim="confirm" required />
       </label>
-      <OTP v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
+      <OTP ref="otp" :disabled="busy" v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" @click="open()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="open()">取消</button>
         <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
       </div>
     </form>
