@@ -1,12 +1,15 @@
-import type { Challenge, Phase, Solution, Update } from './protocol'
+import type { Challenge, Mode, Phase, Solution, Update } from './protocol'
 import './frame.css'
 
 const params = new URLSearchParams(location.search)
 const target = params.get('parent') || ''
 const site = params.get('site')
+const buttonTrigger = params.get('trigger') === '1'
 const root = document.querySelector<HTMLElement>('#app')!
 const theme = params.get('theme')
 const en = params.get('lang') === 'en'
+const validModes = new Set<Mode>(['click', 'auto', 'managed', 'invisible'])
+let mode: Mode = 'click'
 document.documentElement.lang = en ? 'en' : 'zh-CN'
 const scheme = matchMedia('(prefers-color-scheme:dark)')
 function paint() {
@@ -29,20 +32,33 @@ root.innerHTML = `<button type="button" class="widget">
   <span class="emblem"><img src="/mark.svg" alt=""/><strong>ProofGate</strong></span>
 </button>`
 const button = root.querySelector('button')!
-if (site) {
-  void fetch('/v1/appearance/' + encodeURIComponent(site), { credentials: 'omit' })
-    .then(async (res) => {
-      if (!res.ok) return
-      const view = await res.json()
-      if (params.get('size') === 'site' && parent !== window && target) {
-        document.documentElement.classList.toggle('compact', view.size === 'compact')
-        send('size', { size: view.size })
-      }
-      if (view.brand) root.querySelector('strong')!.textContent = view.brand
-      if (view.logo?.startsWith('data:image/png;base64,')) root.querySelector('img')!.src = view.logo
-      if (/^#[0-9a-f]{6}$/i.test(view.color)) root.style.setProperty('--primary', view.color)
+async function loadAppearance(): Promise<{ mode: Mode; size?: 'normal' | 'compact' }> {
+  if (!site) return { mode: 'click' }
+  const ac = new AbortController()
+  const timeout = window.setTimeout(() => ac.abort(), 4000)
+  try {
+    const res = await fetch('/v1/appearance/' + encodeURIComponent(site), {
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: ac.signal,
     })
-    .catch(() => {})
+    if (!res.ok) return { mode: 'click' }
+    const view = await res.json()
+    const nextMode: Mode = validModes.has(view.mode) ? view.mode : 'click'
+    mode = nextMode
+    const size = view.size === 'compact' ? 'compact' : view.size === 'normal' ? 'normal' : undefined
+    if (params.get('size') === 'site' && size) {
+      document.documentElement.classList.toggle('compact', size === 'compact')
+    }
+    if (view.brand) root.querySelector('strong')!.textContent = view.brand
+    if (view.logo?.startsWith('data:image/png;base64,')) root.querySelector('img')!.src = view.logo
+    if (/^#[0-9a-f]{6}$/i.test(view.color)) root.style.setProperty('--primary', view.color)
+    return { mode: nextMode, size }
+  } catch {
+    return { mode: 'click' }
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 const labels: Record<Phase, [string, string]> = en
   ? {
@@ -334,7 +350,7 @@ function run(c: Challenge) {
     error('当前环境不支持 WASM', 'unsupported')
     return
   }
-  if (params.get('mode') === 'managed' && p.data.interaction === 'click' && phase !== 'confirm') {
+  if (!buttonTrigger && mode === 'managed' && p.data.interaction === 'click' && phase !== 'confirm') {
     pending = c
     show('confirm', { id: p.data.id, algorithm: p.algorithm })
     return
@@ -479,8 +495,11 @@ if (parent !== window && /^https?:\/\/[^/?#]+$/.test(target)) {
     phase === 'working' ? cancel() : pending && phase === 'confirm' ? run(pending) : begin()
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('pagehide', stop)
-  show('ready')
-  send('ready')
+  void loadAppearance().then(({ mode: resolvedMode, size }) => {
+    if (params.get('size') === 'site' && size) send('size', { size })
+    send('ready', { mode: resolvedMode })
+    show('ready')
+  })
 } else {
   button.disabled = true
   root.querySelector('b')!.textContent = '需要从接入页面使用'

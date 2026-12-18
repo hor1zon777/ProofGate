@@ -31,6 +31,7 @@ func (a *App) sdkDescriptor() object {
 }
 
 type appearance struct {
+	Mode  string `json:"mode"`
 	Size  string `json:"size"`
 	Brand string `json:"brand"`
 	Color string `json:"color"`
@@ -39,7 +40,22 @@ type appearance struct {
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+func validInteractionMode(mode string) bool {
+	switch mode {
+	case "click", "auto", "managed", "invisible":
+		return true
+	default:
+		return false
+	}
+}
+
 func (v *appearance) check() error {
+	if v.Mode == "" {
+		v.Mode = "click"
+	}
+	if !validInteractionMode(v.Mode) {
+		return invalid("交互模式仅支持点击、自动、托管或无感")
+	}
 	if v.Size == "" {
 		v.Size = "normal"
 	}
@@ -79,12 +95,15 @@ func (v *appearance) check() error {
 func (a *App) branding(id string) (appearance, error) {
 	raw, e := a.db.meta("brand/" + id)
 	if errors.Is(e, sql.ErrNoRows) {
-		return appearance{Color: "#345bf1", Size: "normal"}, nil
+		return appearance{Mode: "click", Color: "#345bf1", Size: "normal"}, nil
 	}
 	if e != nil {
 		return appearance{}, e
 	}
 	v, err := jsonValue[appearance](raw)
+	if !validInteractionMode(v.Mode) {
+		v.Mode = "click"
+	}
 	if v.Size == "" {
 		v.Size = "normal"
 	}
@@ -120,7 +139,7 @@ func (a *App) editBrand(w http.ResponseWriter, r *http.Request, p principal) (an
 		if _, e := t.Exec("INSERT INTO meta VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", "brand/"+id, asJSON(v)); e != nil {
 			return e
 		}
-		return a.audit(t, p.Name, id, "site.brand", object{"brand": v.Brand, "color": v.Color, "hasLogo": v.Logo != "", "size": v.Size})
+		return a.audit(t, p.Name, id, "site.brand", object{"mode": v.Mode, "brand": v.Brand, "color": v.Color, "hasLogo": v.Logo != "", "size": v.Size})
 	})
 	return v, e
 }

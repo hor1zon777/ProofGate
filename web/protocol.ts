@@ -54,13 +54,13 @@ export interface Update {
   code?: string
   id?: string
 }
+export type Mode = 'click' | 'auto' | 'managed' | 'invisible'
 export type Widget = { reset(): void; cancel(): void; execute(): void; getToken(): string; destroy(): void }
 export type Options = {
   site: string
   service?: string
   challenge: string | ((signal: AbortSignal) => Promise<Challenge>)
   theme?: 'light' | 'dark' | 'auto'
-  mode?: 'click' | 'interactive' | 'auto' | 'managed' | 'invisible' | 'button'
   trigger?: string | HTMLButtonElement
   language?: 'zh-CN' | 'en' | 'auto'
   size?: 'normal' | 'compact'

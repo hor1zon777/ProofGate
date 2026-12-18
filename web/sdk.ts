@@ -1,4 +1,4 @@
-import type { Options, Widget, Challenge, Update } from './protocol'
+import type { Options, Widget, Challenge, Update, Mode } from './protocol'
 
 const scriptOrigin = new URL((document.currentScript as HTMLScriptElement).src).origin
 const mounted = new WeakMap<Element, Widget>()
@@ -14,16 +14,16 @@ function render(target: HTMLElement | string, options: Options): Widget {
   ) {
     throw new Error('ProofGate: 服务来源无效')
   }
-  const mode = options.mode || 'click'
-  const trigger =
-    mode === 'button'
-      ? typeof options.trigger === 'string'
-        ? document.querySelector(options.trigger)
-        : options.trigger
-      : null
-  if (mode === 'button' && (!(trigger instanceof HTMLButtonElement) || root.contains(trigger)))
+  const hasTrigger = options.trigger !== undefined && options.trigger !== null
+  const trigger = hasTrigger
+    ? typeof options.trigger === 'string'
+      ? document.querySelector(options.trigger)
+      : options.trigger
+    : null
+  if (hasTrigger && (!(trigger instanceof HTMLButtonElement) || root.contains(trigger)))
     throw new Error('ProofGate: 请指定容器之外的验证按钮')
   const button = trigger instanceof HTMLButtonElement ? trigger : null
+  const buttonMode = !!button
   const form = button?.type === 'submit' ? button.form : null
   const en =
     options.language === 'en' ||
@@ -35,14 +35,27 @@ function render(target: HTMLElement | string, options: Options): Widget {
   src.searchParams.set('parent', location.origin)
   src.searchParams.set('theme', options.theme || 'auto')
   src.searchParams.set('lang', en ? 'en' : 'zh-CN')
-  src.searchParams.set('mode', mode)
   src.searchParams.set('size', options.size || 'site')
+  if (buttonMode) src.searchParams.set('trigger', '1')
   frame.src = src.href
   frame.title = en ? 'ProofGate verification' : 'ProofGate 安全验证'
   frame.referrerPolicy = 'no-referrer'
   frame.width = options.size === 'compact' ? '258' : '330'
   frame.height = options.size === 'compact' ? '60' : '82'
-  frame.style.cssText = 'display:block;border:0;max-width:100%;background:transparent;color-scheme:normal'
+  const visibleFrameStyle = 'display:block;border:0;max-width:100%;background:transparent;color-scheme:normal'
+  const hiddenFrameStyle =
+    visibleFrameStyle +
+    ';position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;pointer-events:none'
+  function setFrameHidden(hidden: boolean) {
+    frame.style.cssText = hidden ? hiddenFrameStyle : visibleFrameStyle
+    if (hidden) {
+      frame.tabIndex = -1
+      frame.setAttribute('aria-hidden', 'true')
+    } else {
+      frame.removeAttribute('tabindex')
+      frame.removeAttribute('aria-hidden')
+    }
+  }
   const field = document.createElement('input')
   field.type = 'hidden'
   field.name = 'proofgate-token'
@@ -57,22 +70,17 @@ function render(target: HTMLElement | string, options: Options): Widget {
   renew.textContent = en ? 'Try again' : '重新验证'
   renew.hidden = true
   root.replaceChildren(frame, field)
-  if (mode === 'invisible') {
-    frame.tabIndex = -1
-    frame.setAttribute('aria-hidden', 'true')
-    frame.style.cssText +=
-      ';position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden;pointer-events:none'
-    status.style.cssText = 'display:block;font-size:13px;line-height:1.5;color:inherit'
-    root.append(status, renew)
-  }
+  setFrameHidden(!buttonMode)
   if (options.onAlternative) root.append(alternative)
+  let resolvedMode: Mode = 'click'
+  const isInvisible = () => !buttonMode && resolvedMode === 'invisible'
   let continueSubmit = false
   let phase: Update['phase'] = 'ready'
   function announce(state: Update) {
     phase = state.phase
     const retry = ['expired', 'cancelled', 'error'].includes(phase)
     if (retry) continueSubmit = false
-    if (mode === 'invisible') {
+    if (isInvisible()) {
       const text: Record<string, string> = en
         ? {
             solved: 'Verification complete',
@@ -102,7 +110,7 @@ function render(target: HTMLElement | string, options: Options): Widget {
         alive &&
         options.refresh === 'auto' &&
         seq === generation &&
-        mode !== 'button' &&
+        !buttonMode &&
         !document.hidden
       )
         send('execute')
@@ -110,7 +118,7 @@ function render(target: HTMLElement | string, options: Options): Widget {
   }
   let alive = true,
     ready = false,
-    pending = ['auto', 'managed', 'invisible'].includes(mode),
+    pending = false,
     generation = 0
   let controller: AbortController | undefined
   const send = (kind: string, props: object = {}) =>
@@ -183,6 +191,28 @@ function render(target: HTMLElement | string, options: Options): Widget {
       clearTimeout(boot)
       ready = true
       field.value = ''
+      if (!buttonMode) {
+        const serverMode = event.data.mode
+        resolvedMode =
+          serverMode === 'auto' || serverMode === 'managed' || serverMode === 'invisible'
+            ? serverMode
+            : 'click'
+        if (resolvedMode === 'invisible') {
+          setFrameHidden(true)
+          status.style.cssText = 'display:block;font-size:13px;line-height:1.5;color:inherit'
+          if (!status.isConnected) {
+            if (alternative.isConnected) root.insertBefore(status, alternative)
+            else root.append(status)
+          }
+          if (!renew.isConnected) {
+            if (alternative.isConnected) root.insertBefore(renew, alternative)
+            else root.append(renew)
+          }
+        } else {
+          setFrameHidden(false)
+        }
+        if (['auto', 'managed', 'invisible'].includes(resolvedMode)) pending = true
+      }
       if (pending) {
         pending = false
         send('execute')

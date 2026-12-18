@@ -21,16 +21,15 @@ import {
   CircleAlert,
 } from '@lucide/vue'
 import Guide from './Guide.vue'
-import type { Widget, Update } from './protocol'
+import type { Mode, Widget, Update } from './protocol'
 
 const guide = ref(location.hash === '#guide')
 const origin = location.origin
 const host = ref<HTMLDivElement>()
-const modes = { click: '点击验证', auto: '自动验证', managed: '托管', invisible: '无感', button: '按钮' }
-const mode = ref<keyof typeof modes>('click')
+const modes: Record<Mode, string> = { click: '点击验证', auto: '自动验证', managed: '托管', invisible: '无感' }
+const mode = ref<Mode>('click')
 const lang = ref<'zh-CN' | 'en'>('zh-CN')
 const compact = ref(false)
-const trigger = ref<HTMLButtonElement>()
 const phase = ref<Update['phase']>('ready')
 const auto = computed(() => mode.value !== 'click'),
   dark = ref(false),
@@ -70,7 +69,6 @@ const hint = computed(() => {
   if (phase.value === 'paused') return '计算已暂停，返回页面后自动继续。'
   if (running.value) return '正在验证，请稍候…'
   if (tokenReady.value) return '计算已完成，点击「提交验证」核销票据。'
-  if (mode.value === 'button') return '点击「验证并提交」启动计算。'
   if (phase.value === 'cancelled' || !auto.value) return '点击预览中的验证框，开始本机计算。'
   return '组件会自动开始计算并提交验证。'
 })
@@ -98,8 +96,6 @@ function init() {
   widget = window.ProofGate.render(host.value, {
     site: 'local_demo',
     challenge: '/demo/challenge',
-    mode: mode.value,
-    trigger: trigger.value,
     language: lang.value,
     size: compact.value ? 'compact' : 'normal',
     theme: dark.value ? 'dark' : 'light',
@@ -199,7 +195,10 @@ async function submit() {
     if (seq === action) checking.value = false
   }
 }
-watch([dark, mode, lang, compact], init, { flush: 'post' })
+let ready = false
+watch([dark, lang, compact], () => {
+  if (ready) init()
+}, { flush: 'post' })
 function reset() {
   log('INFO', '已重置验证组件')
   init()
@@ -207,21 +206,24 @@ function reset() {
 async function tab() {
   guide.value = location.hash === '#guide'
   await nextTick()
-  init()
+  if (ready) init()
 }
 onMounted(async () => {
   window.addEventListener('hashchange', tab)
   try {
-    const res = await fetch('/v1/appearance/local_demo', { credentials: 'omit' })
-    if (res.ok && action === 0 && (await res.json()).size === 'compact') {
-      compact.value = true
-      return
+    const res = await fetch('/v1/appearance/local_demo', { credentials: 'omit', cache: 'no-store' })
+    if (res.ok && action === 0) {
+      const view = await res.json()
+      if (view.mode in modes) mode.value = view.mode as Mode
+      if (view.size === 'compact') compact.value = true
     }
   } catch {
     /* keep the standard preview if preferences are unavailable */
   }
+  ready = true
   if (action !== 0) return
   log('INFO', '验证组件已就绪，等待发起验证')
+  await nextTick()
   init()
 })
 onBeforeUnmount(() => {
@@ -304,9 +306,8 @@ onBeforeUnmount(() => {
               <button
                 v-show="!(error && !tokenReady)"
                 type="button"
-                ref="trigger"
                 class="btn big primary"
-                :disabled="!complete && (checking || (!tokenReady && (mode !== 'button' || stage > 0)))"
+                :disabled="!complete && (checking || !tokenReady)"
                 @click="submit"
               >
                 <template v-if="complete">
@@ -318,7 +319,7 @@ onBeforeUnmount(() => {
                   <LoaderCircle class="spin" />
                 </template>
                 <template v-else>
-                  {{ mode === 'button' ? '验证并提交' : '提交验证' }}
+                  提交验证
                   <ArrowRight />
                 </template>
               </button>
@@ -327,17 +328,7 @@ onBeforeUnmount(() => {
           <div class="demo-footer stack">
             <div class="spread wrap">
               <span>交互方式</span>
-              <div class="segment modes" role="group" aria-label="交互方式">
-                <button
-                  v-for="(label, k) in modes"
-                  :key="k"
-                  :aria-pressed="mode === k"
-                  :class="{ on: mode === k }"
-                  @click="mode = k"
-                >
-                  {{ label }}
-                </button>
-              </div>
+              <span class="mode-tag">{{ modes[mode] }}（后台配置）</span>
             </div>
             <div class="spread wrap">
               <span>显示选项</span>
@@ -594,11 +585,9 @@ onBeforeUnmount(() => {
 .demo-footer.stack {
   gap: 10px;
 }
-.demo-footer .modes {
-  max-width: 100%;
-}
-.demo-footer .modes button {
-  padding-inline: clamp(6px, 1vw, 11px);
+.demo-footer .mode-tag {
+  color: var(--fg);
+  font-weight: 500;
 }
 .demo-footer {
   border-top: 1px solid var(--line);
@@ -839,15 +828,6 @@ onBeforeUnmount(() => {
     height: 42px;
     margin-left: 16px;
     font-size: 13px;
-  }
-  .demo-footer .modes {
-    display: flex;
-    width: 100%;
-  }
-  .demo-footer .modes button {
-    flex: 1;
-    padding-inline: 3px;
-    font-size: 12px;
   }
   .demo-nav .btn {
     font-size: 12px;

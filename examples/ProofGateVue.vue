@@ -15,7 +15,6 @@ function mount() {
   if (!container.value) return
   widget = window.ProofGate.render(container.value, {
     site: props.site,
-    mode: 'managed',
     challenge: '/captcha/challenge',
     theme: 'auto',
     language: 'auto',

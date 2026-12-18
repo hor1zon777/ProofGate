@@ -766,12 +766,27 @@ try {
   await click('使用通行密钥登录')
   await page.locator('.trend canvas').waitFor()
   console.log('PASS passkey registration, login and recovery codes')
+  async function setSiteAppearance(siteId, patch) {
+    const current = await context.request.get(origin + '/api/sites/' + siteId + '/appearance', {
+      headers: { 'X-Pow-Request': '1', Origin: origin },
+    })
+    assert.equal(current.status(), 200)
+    const body = { ...(await current.json()), ...patch }
+    const saved = await context.request.post(origin + '/api/sites/' + siteId + '/appearance', {
+      headers: { 'X-Pow-Request': '1', Origin: origin },
+      data: body,
+    })
+    assert.equal(saved.status(), 200)
+    return saved.json()
+  }
   await page.goto(origin)
   const widget = page.frameLocator('iframe').getByRole('button')
   await widget.waitFor()
   assert.ok((await page.title()).includes('ProofGate'))
   await page.frameLocator('iframe').getByText('ProofGate', { exact: true }).waitFor()
   assert.equal(await page.locator('input[name="proofgate-token"]').count(), 1)
+  await text('点击验证（后台配置）')
+  assert.equal(await page.locator('.demo-footer .modes').count(), 0)
   await snap('demo')
   await mobile()
   await snap('demo-mobile')
@@ -799,17 +814,16 @@ try {
   assert.equal(await check.evaluate((el) => parseFloat(getComputedStyle(el).strokeDashoffset)), 0)
   await snap('success')
   await click('深色主题')
-  await click('自动验证')
+  await setSiteAppearance('local_demo', { mode: 'auto' })
+  await page.reload()
+  await text('自动验证（后台配置）')
   await button('再试一次').waitFor()
   console.log('PASS interactive and automatic widget, backend verification and responsive layout')
-  await click('按钮')
-  await page.getByLabel('紧凑').check()
+  await setSiteAppearance('local_demo', { mode: 'invisible' })
+  await page.reload()
+  await text('无感（后台配置）')
   await page.getByLabel('组件语言').selectOption('en')
-  await page.frameLocator('iframe').getByText('Click to verify').waitFor()
-  assert.equal(await page.locator('iframe').getAttribute('height'), '60')
-  await click('验证并提交')
-  await button('再试一次').waitFor()
-  await click('无感')
+  assert.equal(await page.locator('iframe').getAttribute('aria-hidden'), 'true')
   await page
     .locator('[role=status]')
     .getByText('Verification complete')
@@ -817,10 +831,15 @@ try {
     .first()
     .waitFor()
   await button('再试一次').waitFor()
-  await click('托管')
+  await setSiteAppearance('local_demo', { mode: 'managed', size: 'compact' })
+  await page.reload()
+  await text('托管（后台配置）')
+  await page.getByLabel('组件语言').selectOption('en')
+  assert.equal(await page.locator('iframe').getAttribute('height'), '60')
   await page.frameLocator('iframe').getByText('Verified', { exact: true }).waitFor()
   await button('再试一次').waitFor()
-  console.log('PASS button, invisible and managed modes, compact sizing and English text')
+  await setSiteAppearance('local_demo', { mode: 'click', size: 'normal' })
+  console.log('PASS server-dispatched auto, invisible and managed modes, compact sizing and English text')
   await page.getByText('接入指南', { exact: true }).click()
   await page.getByText('2. 在网页中嵌入组件').waitFor()
   await page.goto(origin + '/admin')
@@ -989,9 +1008,12 @@ try {
   await page
     .locator('article')
     .filter({ hasText: '业务接入示例' })
-    .getByRole('button', { name: '外观' })
+    .getByRole('button', { name: '外观与交互' })
     .click()
   await page.getByPlaceholder('ProofGate').fill('Test Brand')
+  await page.getByRole('button', { name: /无感/ }).click()
+  await page.locator('dialog .invisible-preview').waitFor()
+  await page.getByRole('button', { name: /点击验证/ }).click()
   await page.getByRole('button', { name: /紧凑型/ }).click()
   await page.keyboard.press('Escape')
   await click('继续编辑')
@@ -1001,10 +1023,9 @@ try {
   await snap('appearance-compact')
   await click('保存外观')
   await page.getByText('已更新组件外观').waitFor()
-  assert.equal(
-    (await (await context.request.get(origin + '/v1/appearance/' + id)).json()).brand,
-    'Test Brand',
-  )
+  const savedAppearance = await (await context.request.get(origin + '/v1/appearance/' + id)).json()
+  assert.equal(savedAppearance.brand, 'Test Brand')
+  assert.equal(savedAppearance.mode, 'click')
   await snap('sites')
   await mobile()
   await snap('sites-mobile')
@@ -1038,11 +1059,17 @@ try {
   await customer.getByText('服务端复验通过').waitFor()
   await customer.evaluate(
     (site) =>
-      window.ProofGate.render('#pow', { site, challenge: '/captcha/challenge', size: 'normal' }) && true,
+      window.ProofGate.render('#pow', {
+        site,
+        challenge: '/captcha/challenge',
+        size: 'normal',
+        mode: 'invisible',
+      }) && true,
     id,
   )
   await customer.frameLocator('iframe').getByText('Test Brand').waitFor()
   assert.equal(await customer.locator('iframe').getAttribute('height'), '82')
+  assert.equal(await customer.locator('iframe').getAttribute('aria-hidden'), null)
   await customer.close()
   const [compiled] = await build({
     plugins: [vue()],
@@ -1055,6 +1082,7 @@ try {
     },
   })
   const source = compiled.output.find((v) => v.type === 'chunk').code
+  await setSiteAppearance(id, { mode: 'managed' })
   for (const kind of ['vue', 'react', 'button']) {
     const client = await context.newPage()
     client.setDefaultTimeout(9000)
@@ -1068,6 +1096,7 @@ try {
     assert.equal((await submitted)?.status(), 200)
     await client.close()
   }
+  await setSiteAppearance(id, { mode: 'click' })
   console.log('PASS native form submit, Vue and React forms')
   console.log('PASS new site and cross-origin iframe on a separate Node.js business server')
   await nav('风控策略')

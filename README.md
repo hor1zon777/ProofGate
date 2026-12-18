@@ -13,7 +13,7 @@ ProofGate 是一套可自托管的网页工作量证明（PoW）验证码。浏�
 
 ## 功能
 
-- **验证组件**支持点击、自动、托管、无感和按钮触发，提供中英文、深浅主题和紧凑尺寸。
+- **验证组件**支持在后台统一下发点击、自动、托管、无感交互模式，并支持前端绑定按钮触发、中英文、深浅主题和紧凑尺寸。
 - **计算引擎**默认使用 PBKDF2，可选 Rust WebAssembly 实现的 Argon2id 和 Scrypt。
 - **风控策略**支持按站点和动作设置配额、灰度发布、历史模拟、人工复核与版本回滚。
 - **管理后台**提供 TOTP 双重认证、成员权限、实时监控、分析报告、站内告警和审计。
@@ -376,7 +376,6 @@ location / {
   ProofGate.render('#verification', {
     site: '替换为你的 Site Key',
     challenge: '/captcha/challenge',
-    mode: 'managed',
     theme: 'auto'
   })
 </script>
@@ -418,6 +417,6 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-修改 Rust 计算模块时，执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`，再重新打包。Windows 开发机运行 `.\scripts\release.ps1` 可生成 Windows、Linux amd64、源码包及 SHA-256 清单，输出目录为 `release/ProofGate-v1.10.2/`。
+修改 Rust 计算模块时，执行 `rustup target add wasm32-unknown-unknown`、`npm run build:wasm` 和 `node scripts/licenses.mjs`，再重新打包。Windows 开发机运行 `.\scripts\release.ps1` 可生成 Windows、Linux amd64、源码包及 SHA-256 清单，输出目录为 `release/ProofGate-v1.10.3/`。
 
 [版本记录](CHANGELOG.md) · [后续规划](ROADMAP.md) · [设计说明](DESIGN.md) · [验证与运行边界](docs/VERIFICATION.md)

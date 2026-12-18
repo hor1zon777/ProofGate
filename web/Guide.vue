@@ -33,7 +33,7 @@ Content-Type: application/json
   },
   {
     title: '在网页中嵌入组件',
-    text: '将容器放入业务表单。通过后，表单会自动带上名为 proofgate-token 的隐藏字段。可将 mode 改为 auto，在组件加载后自动开始计算。通过 onAlternative 提供键盘可用的其他验证入口，由业务服务器独立核验。环境不支持时不能直接放行。',
+    text: '将容器放入业务表单。通过后，表单会自动带上名为 proofgate-token 的隐藏字段。交互模式（点击、自动、托管、无感）在控制台「站点管理 → 外观与交互」统一配置并由服务端下发，无需在前端传入 mode；如需绑定外部提交按钮，可传入 trigger。通过 onAlternative 提供键盘可用的其他验证入口，由业务服务器独立核验。环境不支持时不能直接放行。',
     code:
       '<div id="pow"></div>\n<script src="' +
       props.origin +
@@ -43,7 +43,7 @@ Content-Type: application/json
       '><' +
       '/script>\n<script>\n  ProofGate.render("#pow", {\n    site: "' +
       (props.site?.id || '你的 Site Key') +
-      '",\n    challenge: "/captcha/challenge",\n    mode: "click",\n    theme: "auto"\n  })\n<' +
+      '",\n    challenge: "/captcha/challenge",\n    theme: "auto"\n  })\n<' +
       '/script>',
   },
   {

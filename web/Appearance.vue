@@ -1,12 +1,30 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { api, notify, errorText, type Site } from './app'
+import type { Mode } from './protocol'
 import Modal from './Modal.vue'
 import './widget.css'
 const dialog = ref<InstanceType<typeof Modal>>()
 const props = defineProps<{ site: Site }>()
 const emit = defineEmits<{ close: [] }>()
-const value = ref({ brand: '', color: '#345bf1', logo: '', size: 'normal' })
+const modes: { id: Mode; name: string; desc: string }[] = [
+  { id: 'click', name: '点击验证', desc: '点击验证框后开始计算' },
+  { id: 'auto', name: '自动验证', desc: '页面加载后自动计算，显示验证框' },
+  { id: 'managed', name: '托管', desc: '常规自动计算，加难时提示点击确认' },
+  { id: 'invisible', name: '无感', desc: '自动在后台计算，隐藏验证框' },
+]
+const value = ref<{ mode: Mode; brand: string; color: string; logo: string; size: 'normal' | 'compact' }>({
+  mode: 'click',
+  brand: '',
+  color: '#345bf1',
+  logo: '',
+  size: 'normal',
+})
+const previewCopy: Record<Exclude<Mode, 'invisible'>, [string, string]> = {
+  click: ['点击验证', '安全检查 · 工作量证明'],
+  auto: ['自动验证', '页面加载后自动在本机计算'],
+  managed: ['托管验证', '常规自动 · 加难时点击确认'],
+}
 const dark = ref(false),
   error = ref(''),
   busy = ref(true),
@@ -14,7 +32,14 @@ const dark = ref(false),
 const endpoint = 'sites/' + props.site.id + '/appearance'
 onMounted(async () => {
   try {
-    value.value = await api(endpoint)
+    const res = await api<Partial<typeof value.value>>(endpoint)
+    value.value = {
+      mode: res.mode && modes.some((m) => m.id === res.mode) ? res.mode : 'click',
+      brand: res.brand || '',
+      color: res.color || '#345bf1',
+      logo: res.logo || '',
+      size: res.size === 'compact' ? 'compact' : 'normal',
+    }
     loaded.value = true
   } catch (e) {
     error.value = errorText(e)
@@ -57,7 +82,7 @@ async function submit() {
 <template>
   <Modal
     ref="dialog"
-    title="组件外观"
+    title="外观与交互"
     :form-state="loaded ? value : undefined"
     :busy="busy"
     @close="emit('close')"
@@ -77,11 +102,15 @@ async function submit() {
         </div>
       </div>
       <div class="sample preview-mat" :class="{ dark, compact: value.size === 'compact' }">
-        <div class="widget preview" :style="{ '--primary': value.color }">
+        <div v-if="value.mode === 'invisible'" class="invisible-preview">
+          <b>正在本机验证…</b>
+          <small>无感模式隐藏验证框，仅保留无障碍状态文本与失败重试入口。</small>
+        </div>
+        <div v-else class="widget preview" :style="{ '--primary': value.color }">
           <span class="selector" />
           <span class="caption">
-            <b>点击验证</b>
-            <small>安全检查 · 工作量证明</small>
+            <b>{{ previewCopy[value.mode][0] }}</b>
+            <small>{{ previewCopy[value.mode][1] }}</small>
           </span>
           <span class="emblem">
             <img :src="value.logo || '/mark.svg'" alt="" />
@@ -90,11 +119,27 @@ async function submit() {
         </div>
       </div>
       <div class="field">
+        交互模式
+        <div class="sizes" role="group" aria-label="交互模式">
+          <button
+            type="button"
+            v-for="m in modes"
+            :key="m.id"
+            :aria-pressed="value.mode === m.id"
+            @click="value.mode = m.id"
+          >
+            <b>{{ m.name }}</b>
+            <small>{{ m.desc }}</small>
+          </button>
+        </div>
+        <small>由服务端统一下发，无需在前端传入 mode；如网页指定了外部按钮 trigger，则按按钮触发。</small>
+      </div>
+      <div class="field">
         组件尺寸
         <div class="sizes" role="group" aria-label="组件尺寸">
           <button
             type="button"
-            v-for="s in ['normal', 'compact']"
+            v-for="s in ['normal', 'compact'] as const"
             :key="s"
             :aria-pressed="value.size === s"
             @click="value.size = s"
@@ -153,6 +198,20 @@ async function submit() {
 }
 .sample.compact .preview {
   width: min(258px, 100%);
+}
+.invisible-preview {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  max-width: 330px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  border: 1px dashed var(--edge);
+  background: var(--surface);
+  color: var(--fg);
+}
+.invisible-preview small {
+  color: var(--dim);
 }
 .preview:hover,
 .preview:hover .selector,

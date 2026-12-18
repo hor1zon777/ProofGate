@@ -14,7 +14,6 @@ export function mount(kind: 'react' | 'vue' | 'button', site: string) {
       '<form method="post" action="/submit"><div id="verify"></div><button type="submit" id="send">提交</button></form>'
     window.ProofGate.render('#verify', {
       site,
-      mode: 'button',
       trigger: '#send',
       challenge: '/captcha/challenge',
     })

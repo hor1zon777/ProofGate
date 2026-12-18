@@ -221,7 +221,7 @@ async function saveKey() {
             <CodeXml />
             接入指南
           </button>
-          <button v-if="owner" class="btn small" @click="branded = s">外观</button>
+          <button v-if="owner" class="btn small" @click="branded = s">外观与交互</button>
           <button v-if="owner" class="btn small" @click="open('edit', s)">
             <Settings2 />
             编辑

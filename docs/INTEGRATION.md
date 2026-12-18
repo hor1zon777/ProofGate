@@ -107,7 +107,6 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\PROOFGATE_SECRET }
   const challenge = ProofGate.render('#captcha', {
     site: 'pc_REPLACE_WITH_SITE_KEY',
     challenge: '/captcha/challenge',
-    mode: 'click',
     theme: 'auto',
     onSuccess() { submit.disabled = false },
     onExpire() { submit.disabled = true },
@@ -121,7 +120,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\PROOFGATE_SECRET }
 | 参数或方法 | 含义 |
 | --- | --- |
 | `challenge` | 同源 POST 地址，或接收 AbortSignal 并返回挑战对象的异步函数。需自行附带业务鉴权及 CSRF 信息时使用函数 |
-| `mode` | 默认 `click`。支持 `interactive`、`auto`、`managed`、`invisible`、`button` |
+| `trigger` | 可选。指定容器外的按钮选择器或 `HTMLButtonElement`，传入后自动按按钮触发，忽略站点后台下发的交互模式 |
 | `theme` | `light`、`dark` 或 `auto` |
 | `onState` | 接收包含 `phase` 的状态对象。阶段为 ready、issuing、confirm、working、paused、cancelled、solving、solved、expired 和 error |
 | `onSuccess(token)` | 收到短期票据，可继续提交。标准表单也可读取自动生成的隐藏字段 `proofgate-token` |
@@ -142,15 +141,18 @@ v1.9.1 在成功回调的状态更新中额外提供 `timings`，包含 `issueMs
 
 非固定版本的脚本地址为 `/proofgate.js`。长期部署建议使用控制台生成的固定版本 URL 及其 `integrity` 和 `crossorigin="anonymous"`。在页面里通过 `ProofGate.version` 检查加载的 SDK。固定版本只锁定加载脚本，iframe 内部实现随服务升级。宿主自己保存脚本时设置 `service` 为实际服务的精确来源。
 
-| 模式 | 行为 |
+交互模式由平台管理员在控制台「站点管理 → 外观与交互」中按站点统一配置并通过 `/v1/appearance/{site}` 下发，前端无需也不能通过 `mode` 参数指定（传入的 `mode` 会被忽略）：
+
+| 后台模式 | 行为 |
 | --- | --- |
-| `click` / `interactive` | 用户点击验证框时才出题 |
+| `click`（默认） | 用户点击验证框时才出题 |
 | `auto` | 页面加载后出题并开始验证，显示验证框 |
 | `managed` | 普通挑战自动开始，服务端判定需要加难时，等待用户点击确认后再开始。点击只影响交互，无法证明真人身份 |
 | `invisible` | 自动执行，隐藏验证框。保留可访问的状态文本及重试入口，业务端应预先告知算力消耗 |
-| `button` | 添加 `trigger: '#submit'` 绑定容器外的按钮。绑定表单提交按钮时，在收到前端票据后重新触发表单提交。普通按钮使用 `onSuccess` 提交。按钮初始状态需允许点击 |
 
-在「站点管理 → 外观 → 组件尺寸」选择标准型（330 × 82）或紧凑型（258 × 60），保存后刷新接入页。紧凑型保留图标，隐藏品牌名称和辅助文字。使用 SDK 1.4.1 的网页省略 `size` 时跟随站点设置，显式指定 `size: 'compact'` 或 `size: 'normal'` 时以网页为准。固定使用 1.4.0 的站点需从接入指南更新脚本地址与完整性值才能跟随后台设置。
+如需将验证绑定到表单提交按钮，可在前端额外传入 `trigger: '#submit'`（须指向容器外的按钮元素）。传入 `trigger` 后将按按钮触发运行，不再跟随后台交互模式；绑定表单提交按钮时，在收到前端票据后自动重新触发表单提交，普通按钮使用 `onSuccess` 处理，按钮初始状态需允许点击。
+
+在「站点管理 → 外观与交互 → 组件尺寸」选择标准型（330 × 82）或紧凑型（258 × 60），保存后刷新接入页。紧凑型保留图标，隐藏品牌名称和辅助文字。使用 SDK 1.4.1 的网页省略 `size` 时跟随站点设置，显式指定 `size: 'compact'` 或 `size: 'normal'` 时以网页为准。固定使用 1.4.0 的站点需从接入指南更新脚本地址与完整性值才能跟随后台设置。
 
 `language` 取 `zh-CN`、`en` 或 `auto`。`theme: 'auto'` 跟随系统浅色或深色。平台管理员可按站点设置品牌、图标和主题色。上传的图片在服务端校验并转成 PNG。组件外观公开展示，请勿上传个人数据。
 

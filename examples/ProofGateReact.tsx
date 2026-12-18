@@ -13,7 +13,6 @@ export function ProofGateForm({ site }: { site: string }) {
     setMessage('')
     const widget: Widget = window.ProofGate.render(container.current!, {
       site,
-      mode: 'managed',
       challenge: '/captcha/challenge',
       theme: 'auto',
       language: 'auto',
