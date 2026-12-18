@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { nextTick, ref, useId } from 'vue'
-import { APIError } from './app'
+import { computed, nextTick, ref, useId } from 'vue'
+import { APIError, app } from './app'
 import InputOTP from './InputOTP'
 
-defineProps<{ otpOnly?: boolean; disabled?: boolean }>()
+const props = defineProps<{ otpOnly?: boolean; disabled?: boolean; login?: boolean }>()
+const skip = computed(() => !props.login && !!app.user?.trusted)
 const emit = defineEmits<{ complete: [] }>()
 const code = defineModel<string>({ required: true })
 const inputId = useId()
@@ -25,6 +26,7 @@ function showError(error: unknown, login = false) {
   void nextTick(() => document.getElementById(inputId)?.focus())
 }
 async function showSuccess() {
+  if (skip.value) return
   invalid.value = false
   success.value = true
   await nextTick()
@@ -41,7 +43,7 @@ function toggleRecoveryCode() {
 </script>
 
 <template>
-  <fieldset class="field otp-field" :disabled="disabled" :class="{ 'otp-success': success }">
+  <fieldset v-if="!skip" class="field otp-field" :disabled="disabled" :class="{ 'otp-success': success }">
     <div class="spread">
       <label :for="inputId">{{ useRecoveryCode ? '一次性恢复码' : '动态口令' }}</label>
       <span v-if="success" role="status" class="otp-confirmed">

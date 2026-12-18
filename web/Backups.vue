@@ -157,6 +157,7 @@ async function load() {
       if (session.maintenance) return
       if (!session.user) {
         app.user = null
+        app.trustedName = ''
         app.sites = []
         app.selected = ''
         notify('恢复已完成，请重新登录')
@@ -581,17 +582,10 @@ function doNow(action: string, item: Item) {
   >
     <form @submit.prevent="submit" class="stack">
       <template v-if="mode === 'plan' && plan">
-        <div class="spread">
+        <label class="spread">
           <b>启用自动备份</b>
-          <button
-            type="button"
-            class="switch"
-            aria-label="自动备份"
-            role="switch"
-            :aria-checked="plan.enabled"
-            @click="plan.enabled = !plan.enabled"
-          ></button>
-        </div>
+          <input type="checkbox" role="switch" class="switch" v-model="plan.enabled" />
+        </label>
         <div class="form-grid">
           <FormField label="时区">
             <input v-model.trim="plan.zone" placeholder="Asia/Shanghai" required />

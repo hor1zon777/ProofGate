@@ -212,7 +212,8 @@ async function reload() {
 async function logout() {
   if (editor.value && !(await editor.value.leave())) return
   try {
-    await api('logout', {})
+    const result = await api<{ trustedName?: string }>('logout', {})
+    app.trustedName = result.trustedName || ''
     app.user = null
     app.sites = []
     location.hash = ''
@@ -234,6 +235,7 @@ async function savePassword() {
     await otp.value?.showSuccess()
     await dialog.value?.close()
     notify('密码已修改，请重新登录')
+    app.trustedName = ''
     app.user = null
     app.sites = []
   } catch (e) {
@@ -421,7 +423,7 @@ async function savePassword() {
           :disabled="pending"
         />
         <OTP ref="otp" :disabled="pending" v-model="password.code" />
-        <p class="small">密码修改后，所有设备需要重新登录。</p>
+        <p class="small">密码修改后，所有设备将退出登录并取消信任。</p>
         <div v-if="passwordError" class="notice danger">{{ passwordError }}</div>
         <div class="form-actions">
           <button class="btn" type="button" :disabled="pending" @click="dialog?.requestDismiss()">

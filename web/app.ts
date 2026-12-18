@@ -3,6 +3,7 @@ export const confirmDiscard: InjectionKey<() => Promise<boolean>> = Symbol('conf
 export type Role = 'owner' | 'operator' | 'reader' | 'key' | 'backup'
 export interface User {
   id: string
+  trusted?: boolean
   name: string
   displayName?: string
   email?: string
@@ -125,6 +126,7 @@ export const roleGrants: Record<string, string> = {
   approve: '双人审批（含成员授权与安全设置）',
 }
 export const app = reactive<{
+  trustedName: string
   alertCount: number
   user: User | null
   sites: Site[]
@@ -140,6 +142,7 @@ export const app = reactive<{
   selected: string
   refresh: number
 }>({
+  trustedName: '',
   alertCount: 0,
   user: null,
   sites: [],
@@ -214,6 +217,10 @@ export async function response(path: string, data?: unknown) {
       app.sites = []
       app.selected = ''
     }
+    if (b.code === 'invalid_code' && app.user?.trusted) {
+      app.user.trusted = false
+      app.trustedName = ''
+    }
     throw new APIError(b.code || 'unknown', b.message || '请求未成功，请重试')
   }
   return r
@@ -249,6 +256,7 @@ export async function refreshSites() {
 export async function loadSession() {
   const data = await api<{
     user: User | null
+    trustedName?: string
     origin: string
     setup?: boolean
     adminOrigin?: string
@@ -275,6 +283,7 @@ export async function loadSession() {
   } else app.sites = []
   app.alertCount = 0
   app.user = data.user
+  app.trustedName = data.user?.trusted ? data.user.name : data.trustedName || ''
   if (data.user?.role === 'owner') {
     try {
       app.alertCount = (await api<{ count: number }>('alerts?count=1')).count

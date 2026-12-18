@@ -37,6 +37,8 @@ const labels: Record<string, string> = {
   'ban.add': '添加封禁',
   'ban.removed': '解除封禁',
   'password.changed': '修改密码',
+  'device.trust': '信任设备',
+  'security.forget': '取消设备信任',
   'login.success': '登录成功',
   'login.denied': '登录被拒',
   'owner.recovery': '管理员恢复',

@@ -110,7 +110,7 @@ func prepareCandidate(db *database, current string) error {
 		defer db.write.Exec("DETACH DATABASE live")
 	}
 	return db.timedTx(ctx, 2*time.Hour, func(t *sql.Tx) error {
-		if _, e := t.Exec(`DELETE FROM sessions; DELETE FROM invites; UPDATE launches SET guarded=0; DELETE FROM ceremonies; DELETE FROM approvals; DELETE FROM passkeys; DELETE FROM recovery_codes; DELETE FROM login_log;
+		if _, e := t.Exec(`DELETE FROM sessions; DELETE FROM trusted_devices; DELETE FROM invites; UPDATE launches SET guarded=0; DELETE FROM ceremonies; DELETE FROM approvals; DELETE FROM passkeys; DELETE FROM recovery_codes; DELETE FROM login_log;
     UPDATE flows SET ticket=NULL, deadline=0, expires=0 WHERE verified IS NULL;`); e != nil {
 			return e
 		}

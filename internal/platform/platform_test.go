@@ -37,7 +37,7 @@ func testApp(t *testing.T) *App {
 func demoInput() issueBody {
 	return issueBody{binding: binding{demoID, localOrigin, "demo", random(18)}, Session: random(16), RemoteIP: "127.0.0.1"}
 }
-func request(a *App, method, path string, body any, secret string, cookie *http.Cookie) *httptest.ResponseRecorder {
+func request(a *App, method, path string, body any, secret string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, localOrigin+path, strings.NewReader(asJSON(body)))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", localOrigin)
@@ -45,8 +45,10 @@ func request(a *App, method, path string, body any, secret string, cookie *http.
 	if secret != "" {
 		r.Header.Set("Authorization", "Bearer "+secret)
 	}
-	if cookie != nil {
-		r.AddCookie(cookie)
+	for _, cookie := range cookies {
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
 	}
 	w := httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, r)

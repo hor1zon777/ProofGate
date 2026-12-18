@@ -771,32 +771,36 @@ dialog .form-actions > .btn:not(.primary, .destructive, .danger):hover:enabled {
 .shade {
   display: none;
 }
-.switch {
-  width: 40px;
-  height: 24px;
-  border-radius: 999px;
-  padding: 4px;
-  background: var(--edge);
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  transition: background-color var(--fast);
-  flex: none;
-}
-.switch:before {
-  content: '';
-  width: 16px;
-  height: 16px;
-  background: white;
-  border-radius: 50%;
-  transition: transform var(--settle) var(--ease-out);
-  box-shadow: 0 1px 2px #0c19482e;
-}
-.switch[aria-checked='true'] {
-  background: var(--primary);
-}
-.switch[aria-checked='true']:before {
-  transform: translateX(16px);
+@media (forced-colors: none) {
+  input.switch {
+    appearance: none;
+    border: 0;
+    width: 40px;
+    height: 24px;
+    border-radius: 999px;
+    padding: 4px;
+    background: var(--edge);
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    transition: background-color var(--fast);
+    flex: none;
+  }
+  .switch:before {
+    content: '';
+    width: 16px;
+    height: 16px;
+    background: white;
+    border-radius: 50%;
+    transition: transform var(--settle) var(--ease-out);
+    box-shadow: 0 1px 2px #0c19482e;
+  }
+  .switch:checked {
+    background: var(--primary);
+  }
+  .switch:checked:before {
+    transform: translateX(16px);
+  }
 }
 .table-wrap:has(.ops) td:last-child {
   position: sticky;

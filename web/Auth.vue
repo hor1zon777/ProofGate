@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
 import FormField from './FormField.vue'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import OTP from './OTP.vue'
 import PasswordField from './PasswordField.vue'
 import QrcodeVue from 'qrcode.vue'
 import { passkey } from './passkey'
 import VersionBadge from './VersionBadge.vue'
 import { ArrowRight, ArrowLeft, Check, Fingerprint, Copy, CircleAlert, LockKeyhole } from '@lucide/vue'
-import { api, app, errorText } from './app'
+import { api, APIError, app, errorText } from './app'
 
 const otp = ref<InstanceType<typeof OTP>>()
 const props = defineProps<{ token: string }>()
@@ -27,6 +27,16 @@ const proxy = ref(app.proxy)
 const setupPassword = ref('')
 const insecure =
   location.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+const remembered = computed(
+  () => !!app.trustedName && name.value.toLowerCase() === app.trustedName.toLowerCase(),
+)
+const trustDevice = ref(false)
+const useTrust = computed(() => remembered.value && trustDevice.value && !app.setup && !props.token)
+watch(remembered, (known) => {
+  trustDevice.value = known
+  code.value = ''
+})
+watch(useTrust, () => (code.value = ''))
 const invite = ref<{ token?: string; secret: string; uri: string; name: string } | null>(null)
 onMounted(async () => {
   if (app.setup || !props.token) return
@@ -92,13 +102,18 @@ async function submit() {
       }
     } else if (invite.value) await api('register', { ...form, token: props.token })
     else {
-      await api('login', form)
+      await api('login', { ...form, trustDevice: trustDevice.value })
       if (form.code.length === 6) await otp.value?.showSuccess()
     }
     password.value = ''
     code.value = ''
     emit('done')
   } catch (e) {
+    if (useTrust.value && e instanceof APIError && e.code === 'access_denied') {
+      // A mistyped password should not turn off a still-valid device.
+      const state = await api<{ trustedName?: string }>('session').catch(() => null)
+      if (state) app.trustedName = state.trustedName || ''
+    }
     otp.value?.showError(e, !app.setup && !invite.value)
     error.value = errorText(e)
     code.value = ''
@@ -323,7 +338,32 @@ async function copyKey() {
             :placeholder="invite ? '至少 12 个字符' : '输入登录密码'"
             :minlength="invite ? 12 : 1"
           />
+          <div v-if="!app.setup && !props.token" class="trust-choice">
+            <label class="spread">
+              信任此设备 30 天
+              <input
+                class="switch"
+                type="checkbox"
+                role="switch"
+                v-model="trustDevice"
+                :disabled="busy || insecure"
+                aria-describedby="trust-help"
+              />
+            </label>
+            <p id="trust-help" class="small">
+              <template v-if="insecure">请使用 HTTPS 或本机地址启用设备信任。</template>
+              <template v-else-if="useTrust">
+                此浏览器已受信任。输入密码即可登录，敏感操作免动态口令。
+              </template>
+              <template v-else-if="remembered">本次验证成功后将取消此设备的信任。</template>
+              <template v-else>
+                本次验证后，此浏览器登录和敏感操作免动态口令。请仅在私人设备上开启。
+              </template>
+            </p>
+          </div>
           <OTP
+            v-if="!useTrust"
+            login
             ref="otp"
             v-model="code"
             :disabled="busy"
@@ -341,6 +381,14 @@ async function copyKey() {
 </template>
 
 <style scoped>
+.trust-choice {
+  display: grid;
+  gap: 5px;
+}
+.trust-choice label {
+  cursor: pointer;
+  font-weight: 500;
+}
 .login-page {
   min-height: 100dvh;
   background: var(--canvas);

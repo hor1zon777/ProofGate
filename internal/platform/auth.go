@@ -61,11 +61,12 @@ func (l *limiter) allow(k string, capacity int, period time.Duration) bool {
 }
 
 type principal struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Role   string `json:"role"`
-	Site   string `json:"site"`
-	Grants string `json:"grants"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Role    string `json:"role"`
+	Site    string `json:"site"`
+	Grants  string `json:"grants"`
+	Trusted bool   `json:"trusted,omitempty"`
 }
 
 func (p principal) owner() bool           { return p.Role == "owner" }
@@ -123,7 +124,12 @@ func (a *App) auth(r *http.Request) (principal, error) {
 	}
 	var seen int64
 	hash := digest(c.Value)
-	e = a.db.read.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.role,u.site,u.grants,s.seen FROM sessions s JOIN users u ON u.id=s.user_id JOIN session_info i ON i.digest=s.digest WHERE s.digest=? AND u.active=1 AND s.expires>? AND s.seen>? AND i.started>?`, hash, stamp(), stamp()-60*s.Idle, stamp()-3600*s.Hours).Scan(&p.ID, &p.Name, &p.Role, &p.Site, &p.Grants, &seen)
+	e = a.db.read.QueryRowContext(r.Context(), `SELECT u.id,u.name,u.role,u.site,u.grants,s.seen,
+ EXISTS(SELECT 1 FROM trusted_devices d WHERE d.hash=? AND d.user_id=u.id AND d.session_digest=s.digest AND d.expires>unixepoch())
+ FROM sessions s JOIN users u ON u.id=s.user_id JOIN session_info i ON i.digest=s.digest
+ WHERE s.digest=? AND u.active=1 AND s.expires>? AND s.seen>? AND i.started>?`,
+		a.deviceCookieHash(r), hash, stamp(), stamp()-60*s.Idle, stamp()-3600*s.Hours).
+		Scan(&p.ID, &p.Name, &p.Role, &p.Site, &p.Grants, &seen, &p.Trusted)
 	if errors.Is(e, sql.ErrNoRows) {
 		return p, unauth
 	}
@@ -149,6 +155,12 @@ func (a *App) session(w http.ResponseWriter, r *http.Request) (any, error) {
 		}{p, profile}
 	} else if !errors.Is(e, unauth) {
 		return nil, e
+	} else {
+		name, err := a.trustedName(r)
+		if err != nil {
+			return nil, err
+		}
+		out["trustedName"] = name
 	}
 	return out, nil
 }
@@ -160,7 +172,11 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 	}
 	a.setCookie(w, "", -1)
-	return object{"success": true}, nil
+	name, err := a.trustedName(r)
+	if err != nil {
+		report(err)
+	}
+	return object{"success": true, "trustedName": name}, nil
 }
 
 func hashPassword(password string, salt []byte) []byte {
@@ -291,12 +307,19 @@ func (a *App) activate(w http.ResponseWriter, r *http.Request, b credentials, in
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
-	var b credentials
+	var b struct {
+		credentials
+		TrustDevice *bool
+	}
 	if e := decode(r, &b); e != nil {
 		return nil, e
 	}
 	if !nameRE.MatchString(b.Name) || len(b.Password) > 256 {
 		return nil, badLogin
+	}
+	enroll := b.TrustDevice != nil && *b.TrustDevice
+	if enroll && !validOrigin(a.AdminOrigin) {
+		return nil, invalid("信任设备需要 HTTPS 或本机回环地址")
 	}
 	if !a.limiter.allow("name:"+strings.ToLower(b.Name), 8, 5*time.Minute) || !a.authBudget(clientIP(r)) {
 		return nil, limited
@@ -328,7 +351,17 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 			method = "failed"
 		}
 	}
-	if e != nil || !hmac.Equal(pwd, hash) || step == 0 && method != "recovery" {
+	previous := a.deviceCookieHash(r)
+	if b.Code == "" && previous != "" && (b.TrustDevice == nil || enroll) {
+		var valid bool
+		if err := a.db.read.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM trusted_devices WHERE user_id=? AND hash=? AND expires>unixepoch())", uid, previous).Scan(&valid); err != nil {
+			return nil, err
+		}
+		if valid {
+			method = "trusted"
+		}
+	}
+	if e != nil || !hmac.Equal(pwd, hash) || step == 0 && method != "recovery" && method != "trusted" {
 		report(a.db.tx(r.Context(), func(t *sql.Tx) error {
 			if uid != "" {
 				if err := a.recordLogin(t, r, uid, "failed"); err != nil {
@@ -339,7 +372,8 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		}))
 		return nil, badLogin
 	}
-	var session string
+	var session, device string
+	var age int
 	e = a.db.tx(r.Context(), func(t *sql.Tx) error {
 		if method == "recovery" {
 			if err := useRecovery(t, uid, b.Code); err != nil {
@@ -357,12 +391,29 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		if err != nil {
 			return err
 		}
-		return a.audit(t, b.Name, "", "login.success", nil)
+		if method == "trusted" || enroll {
+			device, age, err = a.rememberDevice(t, uid, b.Name, session, previous, method == "trusted")
+			if err != nil {
+				return err
+			}
+		} else if b.TrustDevice != nil && previous != "" {
+			res, err := t.Exec("DELETE FROM trusted_devices WHERE user_id=? AND hash=?", uid, previous)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 1 {
+				age = -1
+			}
+		}
+		return a.audit(t, b.Name, "", "login.success", object{"method": method})
 	})
 	if e != nil {
 		return nil, e
 	}
 	a.sessionCookie(w, session)
+	if age != 0 {
+		a.setDeviceCookie(w, device, age)
+	}
 	return object{"success": true}, nil
 }
 
@@ -377,6 +428,10 @@ func useRecovery(t *sql.Tx, uid, code string) error {
 	return nil
 }
 func (a *App) reauth(ctx context.Context, p principal, code string) error {
+	// auth checks the session and the separate device cookie on every request.
+	if p.Trusted && code == "" {
+		return nil
+	}
 	if !a.limiter.allow("mfa:"+p.ID, 8, 2*time.Minute) {
 		return limited
 	}
@@ -447,6 +502,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, p principal
 		return nil, err
 	}
 	a.setCookie(w, "", -1)
+	a.setDeviceCookie(w, "", -1)
 	return object{"success": true}, nil
 }
 func (a *App) users(w http.ResponseWriter, r *http.Request, p principal) (any, error) {

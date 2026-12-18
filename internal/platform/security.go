@@ -20,6 +20,15 @@ CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY, user_id TEXT REFERENCES
 CREATE TABLE IF NOT EXISTS ceremonies(id TEXT PRIMARY KEY, purpose TEXT, binding TEXT, data TEXT, expires INTEGER);
 CREATE TABLE IF NOT EXISTS login_log(id INTEGER PRIMARY KEY, user_id TEXT, at INTEGER, ip TEXT, device TEXT, method TEXT, alert TEXT, handler TEXT DEFAULT '', result TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS login_history ON login_log(user_id,at);
+CREATE TABLE IF NOT EXISTS trusted_devices(
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ hash TEXT NOT NULL UNIQUE, session_digest TEXT NOT NULL,
+ login_id INTEGER NOT NULL REFERENCES login_log(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS trusted_user ON trusted_devices(user_id);
+CREATE INDEX IF NOT EXISTS trusted_login ON trusted_devices(login_id);
+CREATE TRIGGER IF NOT EXISTS revoke_device_access AFTER UPDATE OF active,password ON users
+ WHEN new.active=0 OR new.password!=old.password
+ BEGIN DELETE FROM trusted_devices WHERE user_id=new.id; END;
 CREATE TABLE IF NOT EXISTS approvals(id TEXT PRIMARY KEY, applicant TEXT, action TEXT, target TEXT, expires INTEGER, reviewer TEXT DEFAULT '', state TEXT DEFAULT 'pending');
 INSERT OR IGNORE INTO meta VALUES('security','{"idle":30,"hours":8,"networks":""}');
 `
@@ -109,13 +118,16 @@ func (a *App) security(w http.ResponseWriter, r *http.Request, p principal) (any
 	query("sessions", `SELECT i.id,started,seen,ip,device,s.digest=? AS current FROM sessions s JOIN session_info i USING(digest)
  WHERE user_id=? AND seen>? AND expires>? AND started>? ORDER BY seen DESC`, digest(c.Value), p.ID, stamp()-60*s.Idle, stamp(), stamp()-3600*s.Hours)
 	query("keys", "SELECT id,label,created FROM passkeys WHERE user_id=? ORDER BY created DESC", p.ID)
+	query("devices", `SELECT d.id,l.at AS created,d.expires,l.ip,l.device,d.hash=? AS current
+ FROM trusted_devices d JOIN login_log l ON l.id=d.login_id AND l.user_id=d.user_id
+ WHERE d.user_id=? AND d.expires>unixepoch() ORDER BY d.rowid DESC`, a.deviceCookieHash(r), p.ID)
 	query("history", `SELECT l.id,user_id,at,name,ip,device,method,alert,handler,result FROM login_log l JOIN users u ON u.id=l.user_id WHERE user_id=? ORDER BY l.id DESC LIMIT 50`, p.ID)
 	query("alerts", `SELECT l.id,user_id,at,name,ip,device,method,alert,handler,result FROM login_log l JOIN users u ON u.id=l.user_id WHERE (user_id=? OR ?) AND alert!='' ORDER BY (handler='') DESC,l.id DESC LIMIT 100`, p.ID, p.owner())
 	query("requests", `SELECT a.id,u.name,action,target,expires,reviewer,state,applicant!=? AND ? AS eligible FROM approvals a JOIN users u ON u.id=a.applicant WHERE (applicant=? OR ?) AND expires>? ORDER BY a.rowid DESC LIMIT 100`, p.ID, p.backup("approve"), p.ID, p.backup("approve"), stamp())
 	if e != nil {
 		return nil, e
 	}
-	for _, section := range []string{"sessions", "history", "alerts"} {
+	for _, section := range []string{"sessions", "devices", "history", "alerts"} {
 		for _, entry := range out[section].([]object) {
 			uid, ok := entry["user_id"].(string)
 			if !ok {
@@ -147,11 +159,12 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 	if action == "remove" && (b.Confirm != b.ID || b.ID == "") {
 		return nil, invalid("请确认要移除的通行密钥编号")
 	}
-	if action != "revoke" && action != "resolve" {
+	if action != "revoke" && action != "forget" && action != "resolve" {
 		if e := a.reauth(r.Context(), p, b.Code); e != nil {
 			return nil, e
 		}
 	}
+	clearDevice := false
 	run := func(t *sql.Tx) error {
 		var res sql.Result
 		var e error
@@ -195,7 +208,19 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 			}
 			out["codes"] = codes
 		case "revoke":
+			if _, e = t.Exec(`DELETE FROM trusted_devices WHERE user_id=? AND
+ (?='all' OR session_digest IN (SELECT digest FROM session_info WHERE id=?))`, p.ID, b.ID, b.ID); e != nil {
+				return e
+			}
+			clearDevice = b.ID == "all"
 			res, e = t.Exec("DELETE FROM sessions WHERE user_id=? AND (?='all' OR digest IN (SELECT digest FROM session_info WHERE id=?))", p.ID, b.ID, b.ID)
+		case "forget":
+			var hash string
+			e = t.QueryRow("DELETE FROM trusted_devices WHERE user_id=? AND id=? RETURNING hash", p.ID, b.ID).Scan(&hash)
+			if errors.Is(e, sql.ErrNoRows) {
+				return notFound
+			}
+			clearDevice = hash == a.deviceCookieHash(r)
 		case "remove":
 			res, e = t.Exec("DELETE FROM passkeys WHERE user_id=? AND id=?", p.ID, b.ID)
 		case "resolve":
@@ -226,6 +251,9 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 		err = a.approved(r.Context(), p, "settings", b.Settings, run)
 	} else {
 		err = a.db.tx(r.Context(), run)
+	}
+	if err == nil && clearDevice {
+		a.setDeviceCookie(w, "", -1)
 	}
 	return out, err
 }
@@ -276,7 +304,7 @@ func (a *App) approved(ctx context.Context, p principal, action string, target a
 		return run(t)
 	})
 	if e == nil && waiting {
-		return problem(409, "approval_required", "已申请双人审批。请另一位审批人在安全中心批准，10 分钟内用新口令重新提交相同操作。")
+		return problem(409, "approval_required", "已申请双人审批。请另一位审批人在安全中心批准，10 分钟内重新提交相同操作。")
 	}
 	return e
 }

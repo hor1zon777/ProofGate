@@ -266,7 +266,7 @@ input:is([type='checkbox'], [type='radio']) {
   margin: 0;
 }
 @media (forced-colors: none) {
-  input:is([type='checkbox'], [type='radio']) {
+  input:is([type='checkbox'], [type='radio']):not(.switch) {
     appearance: none;
     display: inline-grid;
     place-items: center;
@@ -280,11 +280,11 @@ input:is([type='checkbox'], [type='radio']) {
   input:is([type='checkbox'], [type='radio']):enabled:hover {
     border-color: var(--ring);
   }
-  input[type='checkbox']:checked {
+  input[type='checkbox']:not(.switch):checked {
     background: var(--primary);
     border-color: var(--primary);
   }
-  input[type='checkbox']:checked::before {
+  input[type='checkbox']:not(.switch):checked::before {
     content: '';
     width: 8px;
     height: 4px;

@@ -300,17 +300,10 @@ async function saveKey() {
           />
           <small>使用小写英文，多个动作以逗号分隔。</small>
         </FormField>
-        <div v-if="mode === 'edit'" class="spread">
+        <label v-if="mode === 'edit'" class="spread">
           <span>启用站点</span>
-          <button
-            class="switch"
-            type="button"
-            role="switch"
-            aria-label="启用站点"
-            :aria-checked="form.active"
-            @click="form.active = !form.active"
-          ></button>
-        </div>
+          <input class="switch" type="checkbox" role="switch" v-model="form.active" />
+        </label>
         <OTP ref="otp" :disabled="busy" v-if="mode === 'edit'" v-model="code" />
         <p v-if="mode === 'edit'" class="notice warn">
           保存后将更新策略版本，所有未完成的验证需要重新开始。

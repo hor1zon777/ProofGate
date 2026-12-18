@@ -173,6 +173,11 @@ func (a *App) passkeyFinish(w http.ResponseWriter, r *http.Request) (any, error)
 		if token, err = a.createSession(t, u.ID, r, "passkey"); err != nil {
 			return err
 		}
+		if hash := a.deviceCookieHash(r); hash != "" {
+			if _, err = t.Exec("UPDATE trusted_devices SET session_digest=? WHERE hash=? AND user_id=? AND expires>unixepoch()", digest(token), hash, u.ID); err != nil {
+				return err
+			}
+		}
 		return a.audit(t, u.Name, "", "login.passkey", id)
 	})
 	if e != nil {

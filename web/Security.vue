@@ -4,7 +4,7 @@ import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
 import { ShieldCheck, Fingerprint, Monitor, History, TriangleAlert, KeyRound } from '@lucide/vue'
-import { api, notify, time, errorText } from './app'
+import { api, app, notify, time, errorText } from './app'
 import { passkey } from './passkey'
 import { usePageForm } from './pageChanges'
 import Modal from './Modal.vue'
@@ -25,6 +25,7 @@ type Login = {
 type Security = {
   settings?: { idle: number; hours: number; members: boolean; restore: boolean; networks: string }
   sessions: { id: string; started: number; seen: number; device: string; ip: string; current: number }[]
+  devices: { id: string; created: number; expires: number; device: string; ip: string; current: number }[]
   keys: { id: string; created: number; label: string }[]
   remaining: number
   alerts: Login[]
@@ -43,6 +44,7 @@ type Security = {
 const otp = ref<InstanceType<typeof OTP>>()
 const methods: Record<string, string> = {
   totp: '动态口令',
+  trusted: '密码与可信设备',
   activation: '激活账户',
   passkey: '通行密钥',
   failed: '登录失败',
@@ -69,6 +71,7 @@ const titles: Record<string, string> = {
   resolve: '处理异常登录',
   approve: '审批申请',
   revoke: '撤销会话',
+  forget: '取消设备信任',
   show: '请保存恢复码',
 }
 const data = ref<Security>(),
@@ -120,6 +123,10 @@ async function submit() {
         settings: mode.value === 'settings' ? settings.value : undefined,
       })
       if (mode.value === 'settings') settingsForm.markSaved()
+      if (mode.value === 'forget' && data.value?.devices.some((d) => d.id === id.value && d.current)) {
+        if (app.user) app.user.trusted = false
+        app.trustedName = ''
+      }
       await otp.value?.showSuccess()
       if (response.codes) {
         codes.value = response.codes
@@ -190,6 +197,25 @@ onMounted(load)
         <button class="btn" @click="open('codes')">生成恢复码</button>
       </div>
     </section>
+    <section class="card pad stack">
+      <h2 class="row">
+        <ShieldCheck />
+        可信设备
+      </h2>
+      <p>信任有效期为 30 天。普通退出会保留信任，退出所有设备会同时取消全部信任。</p>
+      <p v-if="!data.devices.length">暂无可信设备。</p>
+      <div v-for="device in data.devices" :key="device.id" class="spread wrap">
+        <div class="device">
+          <b v-if="device.current" class="pill good">本浏览器</b>
+          {{ device.device }}
+          <p>{{ device.ip }} · {{ time(device.created) }} 添加</p>
+          <small>{{ time(device.expires) }} 到期</small>
+        </div>
+        <button class="btn" @click="open('forget', device.id, device.ip + ' · ' + time(device.created))">
+          取消信任
+        </button>
+      </div>
+    </section>
     <section class="card">
       <div class="card-head wrap">
         <h2 class="row">
@@ -251,7 +277,7 @@ onMounted(load)
         <ShieldCheck />
         双人审批
       </h2>
-      <p>申请有效期 10 分钟。获批后请申请人用新口令重新提交相同操作。</p>
+      <p>申请有效期 10 分钟。获批后请申请人重新提交相同操作。</p>
       <p v-if="!data.requests.length">暂无有效申请。</p>
       <div v-for="v in data.requests" :key="v.id" class="spread wrap">
         <div>
@@ -361,7 +387,15 @@ onMounted(load)
         <code style="overflow-wrap: anywhere">{{ id }}</code>
         <input v-model.trim="confirm" required />
       </FormField>
-      <OTP ref="otp" :disabled="busy" v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
+      <p v-if="mode === 'forget'" class="notice warn">
+        现有会话保持登录。下次登录或执行敏感操作时需要重新验证。
+      </p>
+      <OTP
+        ref="otp"
+        :disabled="busy"
+        v-if="!['resolve', 'revoke', 'forget'].includes(mode)"
+        v-model="code"
+      />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
         <button type="button" class="btn" :disabled="busy" @click="dialog?.requestDismiss()">取消</button>

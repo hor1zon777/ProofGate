@@ -388,17 +388,16 @@ async function save() {
           <div class="spread">
             <h2 class="row">
               <CalendarClock />
-              开启自动更新
+              <label for="update-enabled">开启自动更新</label>
             </h2>
-            <button
-              type="button"
+            <input
+              id="update-enabled"
+              type="checkbox"
               role="switch"
               class="switch"
-              aria-label="开启自动更新"
-              :aria-checked="plan.enabled"
+              v-model="plan.enabled"
               :disabled="busy || (!status.online && !plan.enabled && !status.plan.enabled)"
-              @click="plan.enabled = !plan.enabled"
-            ></button>
+            />
           </div>
           <label class="field">
             每天检查时间（北京时间，UTC+8）
