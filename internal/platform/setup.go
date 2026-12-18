@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,13 +14,17 @@ import (
 
 // Deployment contains startup overrides. Only endpoints are persisted.
 type Deployment struct {
-	Origin, AdminOrigin, Proxy, Demo, Password, Fallback string
-	TLS, Recovery                                        bool
+	Origin, AdminOrigin, Proxy, IPHeader, Demo, Password, Fallback string
+	TLS, Recovery                                                  bool
 }
-type endpoints struct{ Origin, AdminOrigin, Proxy string }
+type endpoints struct {
+	Origin, AdminOrigin, Proxy, IPHeader string
+	IPDisabled                           bool
+}
 type installation struct {
 	options  Deployment
 	selected endpoints
+	proxy    proxyPolicy
 	live     atomic.Pointer[http.Handler]
 }
 
@@ -36,32 +39,39 @@ func (d Deployment) resolve(v endpoints) endpoints {
 	if d.Proxy != "" {
 		v.Proxy = d.Proxy
 	}
+	if d.IPHeader != "" {
+		v.IPHeader = d.IPHeader
+	}
 	return v
 }
-func (d Deployment) validate(v endpoints) error {
+func (d Deployment) validate(v endpoints) (proxyPolicy, error) {
 	if !checkOrigin(v.Origin, true) || !checkOrigin(v.AdminOrigin, true) {
-		return errors.New("请填写完整的 HTTP 或 HTTPS 来源，不含路径和末尾斜杠")
+		return proxyPolicy{}, errors.New("请填写完整的 HTTP 或 HTTPS 来源，不含路径和末尾斜杠")
 	}
 	https := strings.HasPrefix(v.Origin, "https:")
 	if https != strings.HasPrefix(v.AdminOrigin, "https:") || d.TLS && !https {
-		return errors.New("请使用相同的协议，启用 TLS 后请填写 HTTPS 地址")
+		return proxyPolicy{}, errors.New("请使用相同的协议，启用 TLS 后请填写 HTTPS 地址")
 	}
 	if d.Demo == "on" && !validOrigin(v.Origin) {
-		return errors.New("演示站需要 HTTPS 或本机 HTTP 地址")
-	}
-	if v.Proxy != "" && net.ParseIP(v.Proxy) == nil {
-		return errors.New("请填写单个可信代理 IP")
+		return proxyPolicy{}, errors.New("演示站需要 HTTPS 或本机 HTTP 地址")
 	}
 	if https && !d.TLS && v.Proxy == "" {
-		return errors.New("使用 HTTPS 时请填写反向代理 IP 或配置 TLS 证书")
+		return proxyPolicy{}, errors.New("使用 HTTPS 时请填写反向代理 IP 或配置 TLS 证书")
 	}
-	return nil
+	proxy, err := parseProxy(v.Proxy, v.IPHeader)
+	if v.IPDisabled {
+		proxy.config.Enabled = false
+	}
+	return proxy, err
 }
 func (d Deployment) demo(v endpoints) bool {
 	return d.Demo == "on" || d.Demo == "auto" && v.Proxy == "" && strings.HasPrefix(v.Origin, "http:") && validOrigin(v.Origin)
 }
-func (a *App) applyEndpoints(d Deployment, v endpoints) {
+func (a *App) applyEndpoints(d Deployment, v endpoints, proxy proxyPolicy) {
 	a.Origin, a.AdminOrigin, a.TrustedProxy, a.Demo = v.Origin, v.AdminOrigin, v.Proxy, d.demo(v)
+	a.IPHeader = v.IPHeader
+	a.proxyOverride = d.Proxy != "" || d.IPHeader != ""
+	a.proxy.Store(&proxy)
 }
 
 // Configure runs once, before Start. A disabled owner still counts as installed.
@@ -90,7 +100,7 @@ func (a *App) Configure(d Deployment) (http.Handler, bool, error) {
 			if count == 0 {
 				return nil, false, errors.New("no existing accounts to recover")
 			}
-			d.Origin, d.AdminOrigin, d.Proxy, d.Demo = d.Fallback, d.Fallback, "", "off"
+			d.Origin, d.AdminOrigin, d.Proxy, d.IPHeader, d.Demo = d.Fallback, d.Fallback, "", "", "off"
 		}
 		if _, err = a.db.write.Exec("DELETE FROM invites WHERE role='owner'"); err != nil {
 			return nil, false, err
@@ -99,10 +109,11 @@ func (a *App) Configure(d Deployment) (http.Handler, bool, error) {
 		return i.handler(a), true, nil
 	}
 	v = d.resolve(v)
-	if err = d.validate(v); err != nil {
+	proxy, err := d.validate(v)
+	if err != nil {
 		return nil, false, err
 	}
-	a.applyEndpoints(d, v)
+	a.applyEndpoints(d, v, proxy)
 	if a.Demo {
 		if err = a.ensureDemo(); err != nil {
 			return nil, false, err
@@ -144,7 +155,7 @@ func (i *installation) handler(a *App) http.Handler {
 			case p == "/api/session":
 				jsonResponse(w, 200, object{
 					"setup": true, "origin": d.Origin, "adminOrigin": d.resolve(endpoints{}).AdminOrigin,
-					"proxy": d.Proxy, "protected": d.Password != "", "recovery": d.Recovery,
+					"proxy": d.Proxy, "ipHeader": d.IPHeader, "protected": d.Password != "", "recovery": d.Recovery,
 				})
 			default:
 				http.NotFound(w, r)
@@ -167,7 +178,7 @@ func (i *installation) handler(a *App) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, 8192)
 		var b struct {
 			credentials
-			Origin, AdminOrigin, Proxy, SetupPassword string
+			Origin, AdminOrigin, Proxy, IPHeader, SetupPassword string
 		}
 		if err := decode(r, &b); err != nil {
 			fail(w, err)
@@ -184,12 +195,21 @@ func (i *installation) handler(a *App) http.Handler {
 		if b.AdminOrigin == "" {
 			b.AdminOrigin = origin
 		}
-		v := d.resolve(endpoints{b.Origin, b.AdminOrigin, b.Proxy})
-		if err := d.validate(v); err != nil {
+		if d.Recovery {
+			b.Proxy, b.IPHeader = "", ""
+		}
+		v := d.resolve(endpoints{Origin: b.Origin, AdminOrigin: b.AdminOrigin, Proxy: b.Proxy, IPHeader: b.IPHeader})
+		proxy, err := d.validate(v)
+		if err != nil {
 			fail(w, invalid(err.Error()))
 			return
 		}
-		proxiedTLS := net.ParseIP(clientIP(r)).Equal(net.ParseIP(v.Proxy)) && r.Header.Get("X-Forwarded-Proto") == "https"
+		r, proxied, err := proxy.resolve(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		proxiedTLS := proxied && requestHTTPS(r, proxied)
 		if origin != requestOrigin(r) && !(origin == "https://"+r.Host && proxiedTLS) {
 			fail(w, invalid("请确认代理 IP 和 X-Forwarded-Proto 配置"))
 			return
@@ -212,7 +232,7 @@ func (i *installation) handler(a *App) http.Handler {
 			fail(w, denied)
 			return
 		}
-		i.selected = v
+		i.selected, i.proxy = v, proxy
 		result, err := a.activate(w, r, b.credentials, i)
 		if err != nil {
 			fail(w, err)
@@ -260,7 +280,7 @@ func (i *installation) commit(a *App, t *sql.Tx, name string) error {
 	return nil
 }
 func (i *installation) publish(a *App) {
-	a.applyEndpoints(i.options, i.selected)
+	a.applyEndpoints(i.options, i.selected, i.proxy)
 	h := a.deployedHandler()
 	i.live.Store(&h)
 }

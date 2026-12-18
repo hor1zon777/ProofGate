@@ -90,7 +90,7 @@ try { node .\examples\site.mjs } finally { Remove-Item Env:\PROOFGATE_SECRET }
 - `session` 使用对当前会话稳定的随机匿名标识。不要发送原始登录 Cookie。
 - `subject` 是业务对象的稳定匿名标识。`login` 与 `sms` 必填，其他动作可省略。可用业务服务器单独保管的密钥对标准化账号或号码做 HMAC，再编码为不带填充的 Base64URL。请勿发送明文号码。
 - `operation`、`session`、`subject` 和反馈的 `event` 均使用 16 至 96 位字母、数字、下划线和连字符。示例值只展示格式。
-- `remoteIp` 从服务端连接信息或已配置的可信代理获得，不直接采用用户提交的地址。
+- `remoteIp` 应由业务服务器从连接信息或自己的可信代理获得。该字段优先于平台收到的转发头。若省略，只有经过[可信 CDN 或代理](../README.md#cdn-ip)并解析出有效客户端 IP 时，平台才会自动补入。业务服务器调用平台时，平台侧 CDN 看到的可能是业务服务器出口 IP，此时务必显式传入访客的 `remoteIp`。不要直接采用网页提交的地址。
 
 成功时把完整的挑战对象原样返回网页。挑战包含 `parameters` 和 `signature`。业务后端可将失败响应转换成站点自己的引导，尤其是 `step_up_required`。
 

@@ -9,6 +9,8 @@ import { passkey } from './passkey'
 import { usePageForm } from './pageChanges'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
+import CDNSettings from './CDNSettings.vue'
+import type { CDNConfig, CDNStatus } from './cdn'
 const dialog = ref<InstanceType<typeof Modal>>()
 
 type Login = {
@@ -23,6 +25,7 @@ type Login = {
   result: string
 }
 type Security = {
+  cdn?: CDNStatus
   settings?: { idle: number; hours: number; members: boolean; restore: boolean; networks: string }
   sessions: { id: string; started: number; seen: number; device: string; ip: string; current: number }[]
   devices: { id: string; created: number; expires: number; device: string; ip: string; current: number }[]
@@ -51,6 +54,7 @@ const methods: Record<string, string> = {
   recovery: '恢复码',
 }
 const actions: Record<string, string> = {
+  cdn: '修改 CDN 与真实 IP 设置',
   settings: '修改安全设置',
   invite: '授予成员权限',
   restore: '恢复备份',
@@ -64,6 +68,7 @@ const statuses: Record<string, string> = {
   used: '已执行授权',
 }
 const titles: Record<string, string> = {
+  cdn: '保存 CDN 设置',
   settings: '保存安全设置',
   bind: '绑定通行密钥',
   remove: '移除通行密钥',
@@ -87,12 +92,15 @@ const data = ref<Security>(),
 const loading = ref(true)
 const settingsForm = usePageForm<NonNullable<Security['settings']>>()
 const { values: settings } = settingsForm
-defineExpose({ leave: settingsForm.leave })
+const cdnForm = usePageForm<CDNConfig>()
+const { values: cdn, changed: cdnChanged } = cdnForm
+defineExpose({ leave: () => (cdnChanged.value ? cdnForm.leave() : settingsForm.leave()) })
 async function load() {
   loading.value = true
   try {
     data.value = await api<Security>('security')
     settingsForm.load(data.value.settings)
+    cdnForm.load(data.value.cdn && { ...data.value.cdn.config })
   } catch (e) {
     error.value = errorText(e)
   } finally {
@@ -111,7 +119,13 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    if (mode.value === 'bind') {
+    if (mode.value === 'cdn' && data.value && cdn.value) {
+      const status = await api<CDNStatus>('security/cdn', { config: cdn.value, code: code.value })
+      data.value.cdn = status
+      cdnForm.markSaved()
+      cdnForm.load({ ...status.config })
+      await otp.value?.showSuccess()
+    } else if (mode.value === 'bind') {
       await passkey(label.value, code.value)
       await otp.value?.showSuccess()
     } else {
@@ -143,8 +157,9 @@ async function submit() {
         return
       }
     }
+    const savedCDN = mode.value === 'cdn'
     await dialog.value?.close()
-    notify('安全中心已更新')
+    notify(savedCDN ? 'CDN 与真实 IP 设置已生效' : '安全中心已更新')
     await load()
   } catch (e) {
     otp.value?.showError(e)
@@ -294,6 +309,14 @@ onMounted(load)
         </button>
       </div>
     </section>
+    <CDNSettings
+      v-if="data.cdn && cdn"
+      v-model="cdn"
+      :status="data.cdn"
+      :changed="cdnChanged"
+      :busy="busy || loading"
+      @save="open('cdn', '', '保存后立即生效，本次请求将识别为 ' + $event)"
+    />
     <section class="card pad stack" v-if="settings">
       <h2>管理端访问与审批设置</h2>
       <div class="form-grid">
@@ -372,6 +395,11 @@ onMounted(load)
         <input v-model.trim="label" required maxlength="36" placeholder="例如 办公电脑" />
       </FormField>
       <p v-else-if="label" style="overflow-wrap: anywhere">{{ label }}</p>
+      <div v-if="mode === 'cdn' && cdn" class="info-block" style="overflow-wrap: anywhere">
+        <b>{{ cdn.enabled ? cdn.ipHeader || 'X-Real-IP' : '关闭 IP 透传' }}</b>
+        <p v-if="cdn.enabled">可信代理 · {{ cdn.proxy }}</p>
+        <p>请确认管理端和组件域名使用相同的转发配置。</p>
+      </div>
       <FormField v-if="mode === 'resolve'" label="处理结果">
         <input v-model.trim="result" required maxlength="120" />
       </FormField>

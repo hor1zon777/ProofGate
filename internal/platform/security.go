@@ -104,6 +104,7 @@ func (a *App) security(w http.ResponseWriter, r *http.Request, p principal) (any
 	out := object{"remaining": remaining}
 	if p.owner() {
 		out["settings"] = s
+		out["cdn"] = a.cdnStatus(r, s)
 	}
 	query := func(key, stmt string, args ...any) {
 		if e != nil {
@@ -171,8 +172,9 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 		switch action {
 		case "settings":
 			s := b.Settings
-			if s.Idle < 1 || s.Idle > 1440 || s.Hours < 1 || s.Hours > 168 || len(s.Networks) > 2048 || !s.allows(clientIP(r)) {
-				return invalid("检查超时时间和 CIDR 格式，须包含当前地址 " + clientIP(r))
+			check := a.previewIP(r, a.proxy.Load(), s)
+			if s.Idle < 1 || s.Idle > 1440 || s.Hours < 1 || s.Hours > 168 || len(s.Networks) > 2048 || check.Problem != "" {
+				return invalid("检查超时时间和 CIDR 格式，须包含当前地址 " + check.Effective)
 			}
 			if s.Restore || s.Members {
 				var n int
@@ -248,6 +250,8 @@ func (a *App) securityAction(w http.ResponseWriter, r *http.Request, p principal
 	}
 	var err error
 	if action == "settings" {
+		a.accessMu.Lock()
+		defer a.accessMu.Unlock()
 		err = a.approved(r.Context(), p, "settings", b.Settings, run)
 	} else {
 		err = a.db.tx(r.Context(), run)
@@ -271,7 +275,7 @@ func (a *App) approved(ctx context.Context, p principal, action string, target a
 		switch action {
 		case "restore", "update.rollback":
 			required = s.Restore
-		case "settings":
+		case "settings", "cdn":
 			required = s.Members || s.Restore
 		}
 		if !required {

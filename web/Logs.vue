@@ -39,6 +39,7 @@ const labels: Record<string, string> = {
   'password.changed': '修改密码',
   'device.trust': '信任设备',
   'security.forget': '取消设备信任',
+  'security.cdn': '修改 CDN 与真实 IP 设置',
   'login.success': '登录成功',
   'login.denied': '登录被拒',
   'owner.recovery': '管理员恢复',

@@ -137,6 +137,7 @@ export const app = reactive<{
   sdk?: { version: string; path: string; integrity?: string }
   adminOrigin: string
   proxy: string
+  ipHeader: string
   protected: boolean
   recovery: boolean
   selected: string
@@ -152,6 +153,7 @@ export const app = reactive<{
   setup: false,
   adminOrigin: '',
   proxy: '',
+  ipHeader: '',
   protected: false,
   recovery: false,
   selected: '',
@@ -261,6 +263,7 @@ export async function loadSession() {
     setup?: boolean
     adminOrigin?: string
     proxy?: string
+    ipHeader?: string
     protected?: boolean
     recovery?: boolean
     demo: boolean
@@ -273,6 +276,7 @@ export async function loadSession() {
   app.setup = !!data.setup
   app.adminOrigin = data.adminOrigin || ''
   app.proxy = data.proxy || ''
+  app.ipHeader = data.ipHeader || ''
   app.protected = !!data.protected
   app.recovery = !!data.recovery
   app.demo = data.demo

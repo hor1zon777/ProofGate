@@ -35,6 +35,8 @@ go test -race -count=1 ./...
 
 浏览器测试使用临时本机目录和全新数据，结束后清除该目录。演示截图保存在 `artifacts/browser/`，不截图管理员绑定密钥或站点私钥。
 
+执行 `go test -count=1 -run 'TestCDN|TestProxySetup' ./internal/platform` 检查 CDN 透传、管理网段与 HTTPS 保护、双人审批、审计失败回滚、配置即时生效和重启持久化。浏览器测试通过模拟转发头验证安装向导、安全中心实时预览、未保存提示、保存、刷新与关闭。部署后还需通过实际 CDN 分别检查组件和管理域名。
+
 浏览器测试还覆盖首次添加规则和嵌套条件组后离开页面、恢复草稿，以及客户端时钟快慢各 10 分钟时的验证和暂停过期。用 `go test -count=1 -run 'TestPostSnapshotOperations|TestLedgerAndMatureWindow' ./internal/platform` 检查独立业务完成后的去重期限、重复恢复和失败操作。
 
 在 Bash 下执行 `bash tests/docker-update.sh`。测试用临时 Git 仓库和模拟 Docker 命令，在升级和程序回滚的备份阶段中断更新进程，检查重启后能否恢复原容器，以及任务编号不符或卷被占用时是否拒绝恢复。

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +22,7 @@ import (
 
 type Config struct {
 	Data, Origin, AdminOrigin, Replica, TrustedProxy string
+	IPHeader                                         string
 	MasterKey                                        string
 	Web                                              fs.FS
 	Demo                                             bool
@@ -30,6 +30,9 @@ type Config struct {
 
 type App struct {
 	Config
+	proxy            atomic.Pointer[proxyPolicy]
+	accessMu         sync.Mutex // serialize changes to the admin allowlist and IP resolution
+	proxyOverride    bool
 	mu               sync.RWMutex // protects the active database generation
 	maintaining      atomic.Bool
 	fileLock         *flock.Flock
@@ -66,8 +69,9 @@ func Open(cfg Config) (*App, error) {
 	if !validOrigin(cfg.Origin) || !validOrigin(cfg.AdminOrigin) {
 		return nil, errors.New("invalid origin (use an HTTPS origin or loopback HTTP without trailing slash)")
 	}
-	if cfg.TrustedProxy != "" && net.ParseIP(cfg.TrustedProxy) == nil {
-		return nil, errors.New("proxy must be one IP")
+	proxy, err := parseProxy(cfg.TrustedProxy, cfg.IPHeader)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.Replica != "" {
 		cfg.Replica, err = filepath.Abs(cfg.Replica)
@@ -96,6 +100,7 @@ func Open(cfg Config) (*App, error) {
 		}
 	}
 	a := &App{Config: cfg, limiter: newLimiter(), authSlots: make(chan struct{}, 3), powSlots: make(chan struct{}, 16)}
+	a.proxy.Store(&proxy)
 	a.fileLock = flock.New(filepath.Join(cfg.Data, ".lock"))
 	ok, err := a.fileLock.TryLock()
 	if err != nil {
@@ -398,6 +403,8 @@ func (a *App) Handler() http.Handler {
 	admin("POST /api/security/passkeys/start", a.keyStart)
 	admin("POST /api/security/passkeys/finish/{id}", a.keyFinish)
 	admin("GET /api/security", a.security)
+	admin("POST /api/security/cdn/preview", a.cdnPreview)
+	admin("POST /api/security/cdn", a.saveCDN)
 	admin("GET /api/updates", a.updates)
 	admin("GET /api/updates/history", a.updateHistory)
 	admin("POST /api/updates", a.updates)
@@ -482,15 +489,12 @@ func (a *App) boundary(next http.Handler) http.Handler {
 		if r.Host == admin.Host {
 			host = admin
 		}
-		if a.TrustedProxy != "" && net.ParseIP(clientIP(r)).Equal(net.ParseIP(a.TrustedProxy)) {
-			if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
-				r.RemoteAddr = net.JoinHostPort(ip.String(), "0")
-			}
-			if host.Scheme == "https" && r.Header.Get("X-Forwarded-Proto") != "https" {
-				http.Error(w, "HTTPS required", 400)
-				return
-			}
-		} else if host.Scheme == "https" && r.TLS == nil {
+		r, proxied, err := a.proxy.Load().resolve(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if host.Scheme == "https" && !requestHTTPS(r, proxied) {
 			http.Error(w, "HTTPS required", 400)
 			return
 		}

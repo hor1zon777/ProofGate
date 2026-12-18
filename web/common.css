@@ -266,7 +266,7 @@ input:is([type='checkbox'], [type='radio']) {
   margin: 0;
 }
 @media (forced-colors: none) {
-  input:is([type='checkbox'], [type='radio']):not(.switch) {
+  input:is([type='checkbox'], [type='radio']):where(:not(.switch)) {
     appearance: none;
     display: inline-grid;
     place-items: center;

@@ -29,6 +29,11 @@ func (a *App) challenges(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	// A business server normally knows the visitor's IP better than the
+	// platform's edge. Only fill an omitted value from a verified proxy.
+	if b.RemoteIP == "" {
+		b.RemoteIP, _ = r.Context().Value(forwardedIPKey{}).(string)
+	}
 	return a.issue(r.Context(), s, b)
 }
 func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {

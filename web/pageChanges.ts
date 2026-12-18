@@ -42,5 +42,5 @@ export function usePageForm<T extends object>() {
   async function leave() {
     return !changed.value || ask()
   }
-  return { values, load, markSaved, leave }
+  return { values, changed, load, markSaved, leave }
 }

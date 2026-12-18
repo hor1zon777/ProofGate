@@ -29,6 +29,7 @@ services:
       - -origin=${PROOFGATE_ORIGIN:-}
       - -admin-origin=${PROOFGATE_ADMIN_ORIGIN:-}
       - -proxy=${PROOFGATE_PROXY:-}
+      - -ip-header=${PROOFGATE_IP_HEADER:-}
       - -demo=${PROOFGATE_DEMO:-auto}
 
   updater:

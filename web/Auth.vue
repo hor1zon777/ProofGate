@@ -6,6 +6,7 @@ import OTP from './OTP.vue'
 import PasswordField from './PasswordField.vue'
 import QrcodeVue from 'qrcode.vue'
 import { passkey } from './passkey'
+import { ipHeaders } from './cdn'
 import VersionBadge from './VersionBadge.vue'
 import { ArrowRight, ArrowLeft, Check, Fingerprint, Copy, CircleAlert, LockKeyhole } from '@lucide/vue'
 import { api, APIError, app, errorText } from './app'
@@ -24,6 +25,7 @@ const current = location.origin
 const adminOrigin = ref(app.adminOrigin || current)
 const origin = ref(app.origin || current)
 const proxy = ref(app.proxy)
+const ipHeader = ref(app.ipHeader)
 const setupPassword = ref('')
 const insecure =
   location.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
@@ -84,6 +86,7 @@ async function submit() {
         origin: origin.value,
         adminOrigin: adminOrigin.value,
         proxy: proxy.value,
+        ipHeader: proxy.value ? ipHeader.value : '',
         setupPassword: setupPassword.value,
       }
       if (!invite.value) {
@@ -268,12 +271,29 @@ async function copyKey() {
               <span class="small">默认使用当前地址，独立域名请填写完整来源，不含路径。</span>
             </FormField>
             <label class="field">
-              可信反向代理 IP（可选）
-              <input
+              可信代理或 CDN 网段（可选）
+              <textarea
                 v-model.trim="proxy"
                 :readonly="!!app.proxy"
-                placeholder="直连留空，同机代理通常为 127.0.0.1"
+                rows="2"
+                placeholder="直连留空，多个 IP 或 CIDR 用逗号或换行分隔"
+              ></textarea>
+              <small>仅填写实际代理的回源地址。同机 Nginx 通常为 127.0.0.1。</small>
+            </label>
+            <label v-if="proxy" class="field">
+              客户端 IP 请求头
+              <input
+                v-model.trim="ipHeader"
+                :readonly="!!app.ipHeader"
+                list="ip-headers"
+                autocomplete="off"
+                placeholder="默认 X-Real-IP"
+                maxlength="64"
               />
+              <datalist id="ip-headers">
+                <option v-for="header in ipHeaders" :key="header" :value="header" />
+              </datalist>
+              <small>选择或输入代理写入的请求头。多级代理可使用 X-Forwarded-For。</small>
             </label>
           </template>
           <FormField label="管理员账号">
