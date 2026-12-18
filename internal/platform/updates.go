@@ -18,22 +18,23 @@ import (
 )
 
 type updatePlan struct {
-	Before       string `json:"before,omitempty"`
-	Source       string `json:"source,omitempty"`
-	RollbackTo   string `json:"rollbackTo,omitempty"`
-	Mode         string `json:"mode,omitempty"`
-	Enabled      bool   `json:"enabled"`
-	Time         string `json:"time"`
-	Next         int64  `json:"next"`
-	Last         int64  `json:"last"`
-	Result       string `json:"result"`
-	Kind         string `json:"kind,omitempty"`
-	Job          string `json:"job,omitempty"`
-	Latest       string `json:"latest,omitempty"`
-	Revision     string `json:"revision,omitempty"`
-	Notes        string `json:"notes,omitempty"`
-	Availability string `json:"availability,omitempty"`
-	Verified     bool   `json:"verified,omitempty"`
+	GitHubProxy  *githubProxy `json:"githubProxy,omitempty"`
+	Before       string       `json:"before,omitempty"`
+	Source       string       `json:"source,omitempty"`
+	RollbackTo   string       `json:"rollbackTo,omitempty"`
+	Mode         string       `json:"mode,omitempty"`
+	Enabled      bool         `json:"enabled"`
+	Time         string       `json:"time"`
+	Next         int64        `json:"next"`
+	Last         int64        `json:"last"`
+	Result       string       `json:"result"`
+	Kind         string       `json:"kind,omitempty"`
+	Job          string       `json:"job,omitempty"`
+	Latest       string       `json:"latest,omitempty"`
+	Revision     string       `json:"revision,omitempty"`
+	Notes        string       `json:"notes,omitempty"`
+	Availability string       `json:"availability,omitempty"`
+	Verified     bool         `json:"verified,omitempty"`
 }
 
 var releaseTag = regexp.MustCompile(`^v[0-9]{1,9}\.[0-9]{1,9}(\.[0-9]{1,9})?$`)
@@ -200,10 +201,11 @@ func (a *App) manualUpdate(_ http.ResponseWriter, r *http.Request, p principal) 
 	return a.updateStatus(plan, true), nil
 }
 
-// Only the private Unix socket serves these routes. The worker gets an opaque
-// job ID and a fixed action, never a repository, image or shell fragment.
+// Only the private Unix socket serves these routes. Poll returns an opaque job
+// ID and fixed action. Fetch jobs may request their validated proxy separately.
 func (a *App) updateWorker() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /github-proxy/{id}", a.workerGitHubProxy)
 	mux.HandleFunc("GET /probe/{id}", func(w http.ResponseWriter, r *http.Request) {
 		plan, err := a.updatePlan()
 		if err != nil || !a.updateHold.Load() || plan.Job != r.PathValue("id") || !plan.Verified || plan.Result != "running" || plan.Availability != "available" || a.db.read.PingContext(r.Context()) != nil {

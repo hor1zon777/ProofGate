@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 管理后台支持配置 GitHub 正向代理或 HTTPS 加速前缀，适用于手动检查、一键升级和定时更新。构建前核对源仓库标签与下载结果。
 - Docker Compose 默认启动更新服务，定时升级仍默认关闭。可用 `PROOFGATE_ALPINE_MIRROR` 配置更新服务的 Alpine 软件包镜像源。
 
 ## v1.10.1 · Docker 更新与版本回滚

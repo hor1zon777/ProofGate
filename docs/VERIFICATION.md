@@ -43,6 +43,8 @@ go test -race -count=1 ./...
 
 在 Bash 下执行 `bash tests/docker-update.sh`。测试用临时 Git 仓库和模拟 Docker 命令，在升级和程序回滚的备份阶段中断更新进程，检查重启后能否恢复原容器，以及任务编号不符或卷被占用时是否拒绝恢复。
 
+执行 `go test -count=1 -run 'TestGitHubProxy|TestManualUpdate|TestUpdateControl' ./internal/platform` 检查代理地址校验、管理员权限、敏感操作验证、任务隔离、计划保留和代理变更后重新检查版本。上述 Bash 测试用本地 Git 仓库替代远程传输，检查正向代理参数、加速前缀拼接和标签不一致时中止。浏览器测试覆盖加速设置的确认、草稿保护、刷新回显及关闭。
+
 ## 跨版本与容量演练
 
 执行 `node tests/upgrade.mjs <旧程序路径> <新程序路径>`，使用两个实际程序和隔离的临时目录。测试创建管理员、站点和一份历史备份，更换二进制后验证原统计、签发增量、历史包试恢复、正式恢复及重新登录。不会打开用户数据目录。

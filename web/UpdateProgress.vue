@@ -7,6 +7,12 @@ type Entry = { at: number; code: string }
 const props = defineProps<{ events?: Entry[] | null; kind?: string; result: string; offline: boolean }>()
 const labels: Record<string, string> = {
   checking: '正在检查正式版本',
+  proxy_forward: '使用正向代理查询 GitHub 标签和下载源码',
+  proxy_prefix: '直接查询 GitHub 标签，使用加速前缀下载源码',
+  proxy_config_error: '无法读取代理配置，请检查更新服务版本和 GitHub HTTPS 仓库地址',
+  proxy_tags_error: '无法获取 GitHub 正式标签，请检查网络与代理设置',
+  proxy_fetch_error: '通过代理下载源码失败，请检查代理能否拉取 Git 仓库',
+  tag_mismatch: '下载的标签与源仓库不一致，已停止更新',
   validate_point: '核对上版镜像、源码和回滚点',
   schema_check: '比对当前数据库与目标版本的结构',
   schema_error: '结构检查未通过，请检查数据库、目标版本支持和任务状态',

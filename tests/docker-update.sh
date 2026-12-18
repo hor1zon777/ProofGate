@@ -96,6 +96,9 @@ docker() {
 }
 curl() {
     case "${!#}" in
+        http://localhost/github-proxy/*)
+            [[ ${!#} == "http://localhost/github-proxy/$PROOFGATE_JOB" && $fail != proxy_config ]] || return 1
+            echo "${proxy_route:-direct}"; return ;;
         http://localhost/poll*)
             if [[ $fail == resume ]]; then [[ ${!#} == *'poll?resume' ]]; return; fi
             echo "${jobid:-Abc-1234_5678901}${action:-}"; return ;;
@@ -148,6 +151,54 @@ reject
 rm compose.override.yaml
 [[ ! -e $testdir/log && $(cat version) == base ]]
 export COMPOSE_PROJECT_NAME=proofgate-test
+# Keep Git and the annotated tag real. Substitute the network only for the
+# bounded Git calls, recording their exact arguments before local transport.
+timeout() {
+    [[ $1 == -k && $2 == 5 && $3 == 180 && $4 == git ]] || return 1
+    shift 4
+    printf '%s\n' "$*" >> "$testdir/git-requests"
+    if [[ $fail == proxy && $* == *' fetch '* ]]; then return 1; fi
+    if [[ $fail == mismatch && $* == *' fetch '* ]]; then
+        git fetch --no-tags "$testdir/origin" refs/tags/v1.9
+        return
+    fi
+    git -c "url.$testdir/origin.insteadOf=https://github.com/team/project.git" \
+        -c "url.$testdir/origin.insteadOf=https://mirror.example/path/https://github.com/team/project.git" "$@"
+}
+export -f timeout
+saved_origin=$(git remote get-url origin)
+export PROOFGATE_JOB=proxytest0000001
+proxy_route='forward http://proxy.example:7890' reject --check
+git remote set-url origin https://github.com/team/project.git
+fail=proxy_config reject --check
+grep -q ' proxy_config_error$' "$PROOFGATE_EVENTS/events"
+proxy_route='prefix https://mirror.example/path?bad=1' reject --check
+[[ ! -e $testdir/git-requests ]]
+proxy_route='forward socks5h://proxy.example:1080' update --check
+grep -Fq 'http.proxy=socks5h://proxy.example:1080 ls-remote --tags --refs https://github.com/team/project.git' "$testdir/git-requests"
+grep -Fq 'http.proxy=socks5h://proxy.example:1080 fetch --no-tags https://github.com/team/project.git refs/tags/v1.10' "$testdir/git-requests"
+grep -q ' proxy_forward$' "$PROOFGATE_EVENTS/events"
+: > "$testdir/git-requests"
+export proxy_route='prefix https://mirror.example/path'
+update --check
+grep -Fq 'ls-remote --tags --refs https://github.com/team/project.git' "$testdir/git-requests"
+grep -Fq 'fetch --no-tags https://mirror.example/path/https://github.com/team/project.git refs/tags/v1.10' "$testdir/git-requests"
+grep -q ' proxy_prefix$' "$PROOFGATE_EVENTS/events"
+jobid=proxyautotest001 fail=build bash scripts/docker-updater.sh worker
+grep -Fq 'http://localhost/result/proxyautotest001/failed' "$testdir/result"
+grep -q ' proxy_prefix$' "$PROOFGATE_EVENTS/events"
+grep -q ' build_error$' "$PROOFGATE_EVENTS/events"
+if grep -q 'stop proofgate' "$testdir/log"; then exit 1; fi
+: > "$testdir/log"
+: > "$testdir/checks"
+fail=proxy reject
+grep -q ' proxy_fetch_error$' "$PROOFGATE_EVENTS/events"
+fail=mismatch reject
+grep -q ' tag_mismatch$' "$PROOFGATE_EVENTS/events"
+[[ ! -s $testdir/log && $(git remote get-url origin) == https://github.com/team/project.git ]]
+if git config --get http.proxy; then exit 1; fi
+git remote set-url origin "$saved_origin"
+unset proxy_route PROOFGATE_JOB
 action=' check' bash scripts/docker-updater.sh worker
 grep -Fxq 'http://localhost/result/Abc-1234_5678901/checked' "$testdir/result"
 grep -Fxq "http://localhost/release/Abc-1234_5678901/v1.10/$(git rev-parse 'FETCH_HEAD^{commit}')/available" "$testdir/releases"

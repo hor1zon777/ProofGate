@@ -46,6 +46,7 @@ const labels: Record<string, string> = {
   'backup.manual': '手动备份',
   'backup.schedule': '调整备份计划',
   'update.schedule': '调整自动更新计划',
+  'update.proxy': '调整 GitHub 加速代理',
   'update.check': '检查正式版本',
   'update.upgrade': '确认手动升级',
   'update.rollback': '确认版本回滚',

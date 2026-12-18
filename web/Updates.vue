@@ -9,6 +9,7 @@ import {
   ScrollText,
   ArrowUpCircle,
   Undo2,
+  Network,
 } from '@lucide/vue'
 import { VERSION } from './version'
 import changelog from '../CHANGELOG.md?raw'
@@ -22,12 +23,14 @@ import UpdateHistory from './UpdateHistory.vue'
 import SectionTabs from './SectionTabs.vue'
 
 type Plan = { enabled: boolean; time: string }
+type GitHubProxy = { mode: 'forward' | 'prefix'; url: string }
 type Status = {
   events?: { at: number; code: string }[] | null
   online: boolean
   current?: string
   previous?: { id: string; before: string; after: string; snapshot: number } | null
   plan: Plan & {
+    githubProxy?: GitHubProxy
     next: number
     last: number
     result: string
@@ -80,7 +83,24 @@ const snapshotDate = new Intl.DateTimeFormat('zh-CN', {
 })
 const form = usePageForm<Plan>()
 const { values: plan } = form
-defineExpose({ leave: form.leave })
+const proxyForm = usePageForm<GitHubProxy & { enabled: boolean }>()
+const { values: proxy, changed: proxyChanged } = proxyForm
+function loadProxy(saved?: GitHubProxy) {
+  proxyForm.load({ enabled: !!saved, mode: saved?.mode ?? 'forward', url: saved?.url ?? '' })
+}
+function resetProxy() {
+  proxyForm.markSaved()
+  loadProxy(status.value?.plan.githubProxy)
+}
+const invalidProxy = computed(() => {
+  const value = proxy.value
+  if (!value?.enabled || !value.url) return false
+  if (/[\s@?#%\\]/.test(value.url)) return true
+  return value.mode === 'prefix'
+    ? !/^https:\/\/[^/]+(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\/?$/i.test(value.url)
+    : !/^(?:https?|socks5h):\/\/[^/]+\/?$/i.test(value.url)
+})
+defineExpose({ leave: () => (proxyChanged.value ? proxyForm.leave() : form.leave()) })
 const changed = computed(
   () => plan.value?.enabled !== status.value?.plan.enabled || plan.value?.time !== status.value?.plan.time,
 )
@@ -112,7 +132,7 @@ const unavailable = computed(
 )
 const error = ref(''),
   problem = ref(''),
-  confirming = ref<'' | 'schedule' | 'upgrade' | 'rollback'>(''),
+  confirming = ref<'' | 'schedule' | 'upgrade' | 'rollback' | 'proxy'>(''),
   busy = ref(false),
   code = ref('')
 const dialog = ref<InstanceType<typeof Modal>>()
@@ -142,6 +162,7 @@ async function refresh() {
     if (id !== revision) return
     status.value = data
     form.load({ enabled: data.plan.enabled, time: data.plan.time })
+    loadProxy(data.plan.githubProxy)
     problem.value = ''
   } catch (e) {
     if (id === revision) problem.value = errorText(e)
@@ -156,7 +177,7 @@ onBeforeUnmount(() => {
   clearTimeout(timer)
 })
 async function check() {
-  if (unavailable.value) return
+  if (unavailable.value || proxyChanged.value) return
   busy.value = true
   revision++
   try {
@@ -177,9 +198,9 @@ function closeDialog() {
   code.value = ''
   scheduleRefresh()
 }
-function confirm(action: 'schedule' | 'upgrade' | 'rollback') {
+function confirm(action: 'schedule' | 'upgrade' | 'rollback' | 'proxy') {
   if (action === 'rollback' && (!status.value?.previous || unavailable.value || changed.value)) return
-  if (action === 'upgrade' && (!available.value || unavailable.value)) return
+  if (action === 'upgrade' && (!available.value || unavailable.value || proxyChanged.value)) return
   revision++
   rollbackMode.value = 'program'
   code.value = error.value = ''
@@ -189,10 +210,18 @@ async function save() {
   if (busy.value || !plan.value || !status.value) return
   const upgrade = confirming.value === 'upgrade'
   const rollback = confirming.value === 'rollback'
+  const savingProxy = confirming.value === 'proxy'
   busy.value = true
   error.value = ''
   try {
-    if (rollback) {
+    if (savingProxy) {
+      if (!proxy.value) return
+      status.value = await api<Status>('updates/proxy', {
+        ...(proxy.value.enabled ? proxy.value : { enabled: false }),
+        code: code.value,
+      })
+      resetProxy()
+    } else if (rollback) {
       status.value = await api<Status>('updates/rollback', {
         source: status.value.previous?.id,
         mode: rollbackMode.value,
@@ -210,7 +239,8 @@ async function save() {
     problem.value = ''
     await otp.value?.showSuccess()
     await dialog.value?.close()
-    notify(rollback ? '已提交回滚任务' : upgrade ? '已提交升级任务' : '自动更新计划已保存')
+    if (savingProxy) notify('GitHub 加速设置已保存')
+    else notify(rollback ? '已提交回滚任务' : upgrade ? '已提交升级任务' : '自动更新计划已保存')
   } catch (e) {
     otp.value?.showError(e)
     error.value = errorText(e)
@@ -287,7 +317,7 @@ async function save() {
                 aria-label="检查更新"
                 class="btn"
                 :class="{ primary: !available }"
-                :disabled="unavailable"
+                :disabled="unavailable || proxyChanged"
                 @click="check"
               >
                 <RefreshCw />
@@ -296,7 +326,7 @@ async function save() {
               <button
                 v-if="available"
                 class="btn primary"
-                :disabled="unavailable"
+                :disabled="unavailable || proxyChanged"
                 @click="confirm('upgrade')"
               >
                 <ArrowUpCircle />
@@ -304,6 +334,9 @@ async function save() {
               </button>
             </div>
           </div>
+          <p v-if="proxyChanged" class="notice">
+            GitHub 加速设置尚未保存。请先保存或撤销修改，再检查更新。
+          </p>
           <div class="stats" aria-live="polite">
             <div>
               <span>下次检查</span>
@@ -375,6 +408,80 @@ async function save() {
           :events="status.events"
           :offline="!!problem"
         />
+        <form v-if="proxy" class="card pad stack" @submit.prevent="confirm('proxy')">
+          <div class="spread wrap">
+            <h2 class="row">
+              <Network />
+              GitHub 加速代理
+            </h2>
+            <label class="row">
+              启用加速
+              <input
+                type="checkbox"
+                role="switch"
+                class="switch"
+                v-model="proxy.enabled"
+                :disabled="busy || running"
+              />
+            </label>
+          </div>
+          <p class="small">
+            用于手动检查、一键升级和定时更新。仅影响更新服务访问 GitHub，不改变仓库地址、Docker
+            或依赖镜像源。
+          </p>
+          <fieldset v-if="proxy.enabled" class="proxy-options stack" :disabled="busy || running">
+            <legend>加速方式</legend>
+            <div class="tools">
+              <label class="check-line">
+                <input type="radio" name="github-proxy-mode" value="forward" v-model="proxy.mode" />
+                正向代理
+              </label>
+              <label class="check-line">
+                <input type="radio" name="github-proxy-mode" value="prefix" v-model="proxy.mode" />
+                HTTPS 加速前缀
+              </label>
+            </div>
+            <label class="field">
+              代理地址
+              <input
+                type="url"
+                v-model.trim="proxy.url"
+                :aria-invalid="invalidProxy"
+                maxlength="384"
+                autocomplete="off"
+                required
+                :placeholder="
+                  proxy.mode === 'forward' ? 'http://proxy.example.com:7890' : 'https://mirror.example.com/'
+                "
+              />
+            </label>
+            <p v-if="invalidProxy" class="notice danger">
+              请检查代理协议和地址，移除账号、密码、查询参数和片段。
+            </p>
+            <p v-if="proxy.mode === 'forward'" class="small">
+              支持 HTTP、HTTPS 或 SOCKS5H，查询标签和下载源码都走代理。请填写 updater 容器能访问的地址。
+            </p>
+            <p v-else class="small">
+              填写支持 Git 拉取的 HTTPS 前缀，系统自动拼接完整仓库地址。标签仍从 GitHub
+              直连获取，用于核对下载内容。
+            </p>
+            <p class="small">只使用可信代理。请勿填写账号、密码或令牌。代理失败时停止本次更新。</p>
+          </fieldset>
+          <div class="tools">
+            <button
+              type="submit"
+              class="btn primary"
+              :disabled="
+                busy || running || !proxyChanged || invalidProxy || status.plan.result === 'blocked'
+              "
+            >
+              保存加速设置
+            </button>
+            <button v-if="proxyChanged" type="button" class="btn" :disabled="busy" @click="resetProxy">
+              撤销修改
+            </button>
+          </div>
+        </form>
         <section class="card pad stack">
           <h2 class="row">
             <ScrollText />
@@ -419,18 +526,29 @@ async function save() {
         v-if="confirming"
         ref="dialog"
         :title="
-          confirming === 'rollback'
-            ? '确认版本回滚'
-            : confirming === 'upgrade'
-              ? '确认升级'
-              : '确认更新计划'
+          confirming === 'proxy'
+            ? '确认 GitHub 加速设置'
+            : confirming === 'rollback'
+              ? '确认版本回滚'
+              : confirming === 'upgrade'
+                ? '确认升级'
+                : '确认更新计划'
         "
         :busy="busy"
         :form-state="[!!code, rollbackMode]"
         @close="closeDialog"
       >
         <form class="stack" @submit.prevent="save">
-          <template v-if="confirming === 'rollback' && status.previous">
+          <template v-if="confirming === 'proxy' && proxy">
+            <p v-if="proxy.enabled" class="proxy-address">
+              将使用{{ proxy.mode === 'prefix' ? ' HTTPS 加速前缀' : '正向代理' }}
+              <b>{{ proxy.url }}</b>
+              。
+            </p>
+            <p v-else>关闭后将清除代理地址，恢复使用原有 Git 连接。</p>
+            <p>保存后请重新检查更新。定时计划保持不变。</p>
+          </template>
+          <template v-else-if="confirming === 'rollback' && status.previous">
             <p>
               将从
               <b>{{ current }}</b>
@@ -512,6 +630,20 @@ async function save() {
   </div>
 </template>
 <style scoped>
+.proxy-options {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.proxy-options legend {
+  padding: 0;
+  margin-bottom: 10px;
+  font-weight: 500;
+}
+.proxy-address {
+  overflow-wrap: anywhere;
+}
 .rollback-options {
   border: 0;
   padding: 0;

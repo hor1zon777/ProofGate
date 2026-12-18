@@ -8,6 +8,56 @@ cd "$(dirname "$0")/.."
 die() { echo "ProofGate: $*" >&2; exit 1; }
 compose() { docker compose -f compose.yaml "$@"; }
 
+# Resolve one release per job. The admin can choose a transport, never the
+# repository. A prefix mirror is not authoritative for the release tag.
+fetch_release() {
+    local route=direct source=origin download=origin endpoint selected advertised
+    local -a remote_git=(git)
+    if [[ -n ${PROOFGATE_JOB:-} ]]; then
+        failure=proxy_config_error
+        route=$(curl -q -fsS --noproxy '*' --max-time 8 --max-filesize 512 \
+            --unix-socket /run/proofgate/updates.sock "http://localhost/github-proxy/$PROOFGATE_JOB")
+    fi
+    if [[ $route != direct ]]; then
+        source=$(git remote get-url origin)
+        [[ $source =~ ^https://github\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+/?$ ]] ||
+            die "加速仅支持无凭据的 GitHub HTTPS 仓库"
+        source=${source%/}
+        download=$source
+        # Revalidate the socket response independently. Never export a
+        # process-wide proxy or modify Git configuration on the host.
+        local authority='([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?'
+        local forward="^forward (https?|socks5h)://$authority$"
+        local prefix="^prefix https://$authority(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)*$"
+        endpoint=${route#* }
+        remote_git=(timeout -k 5 180 git -c credential.helper= -c http.extraHeader=
+            -c http.sslVerify=true -c http.followRedirects=false -c fetch.fsckObjects=true)
+        if [[ $route =~ $forward ]]; then
+            remote_git+=(-c "http.proxy=$endpoint")
+            event proxy_forward
+        elif [[ $route =~ $prefix ]]; then
+            download="$endpoint/$source"
+            event proxy_prefix
+        else
+            die "GitHub 加速代理配置无效"
+        fi
+    fi
+    failure=check_error
+    if [[ $route != direct ]]; then failure=proxy_tags_error; fi
+    selected=$("${remote_git[@]}" ls-remote --tags --refs "$source" 'v*' |
+        awk '$2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+(\.[0-9]+)?$/ {sub(/^refs\/tags\//,"",$2); print $2,$1}' |
+        sort -V | tail -n 1)
+    read -r tag advertised <<< "$selected"
+    [[ -n $tag && $advertised =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || die "未找到正式版本标签"
+    if [[ $route != direct ]]; then failure=proxy_fetch_error; fi
+    "${remote_git[@]}" fetch --no-tags "$download" "refs/tags/$tag"
+    # --refs advertises the tag object, not the peeled commit for annotated tags.
+    failure=tag_mismatch
+    [[ $(git rev-parse --verify FETCH_HEAD) == "$advertised" ]] || die "下载的标签与源仓库不一致"
+    target=$(git rev-parse --verify "$advertised^{commit}")
+    failure=check_error
+}
+
 event() {
     if [[ -n ${PROOFGATE_JOB:-} ]]; then
         printf '%s %s %s\n' "$PROOFGATE_JOB" "$(date +%s)" "$1" >> "$PROOFGATE_EVENTS/events" ||
@@ -344,12 +394,7 @@ main() {
         return
     fi
     event checking
-    tag=$(git ls-remote --tags --refs origin 'v*' |
-        awk -F/ '$3 ~ /^v[0-9]+\.[0-9]+(\.[0-9]+)?$/ && NF == 3 {print $3}' |
-        sort -V | tail -n 1)
-    [[ -n $tag ]] || die "未找到正式版本标签"
-    git fetch --no-tags origin "refs/tags/$tag"
-    target=$(git rev-parse 'FETCH_HEAD^{commit}')
+    fetch_release
     if git merge-base --is-ancestor "$target" "$current"; then
         report_release "$tag" "$target" current
         event current

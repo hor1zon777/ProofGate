@@ -408,6 +408,7 @@ func (a *App) Handler() http.Handler {
 	admin("GET /api/updates", a.updates)
 	admin("GET /api/updates/history", a.updateHistory)
 	admin("POST /api/updates", a.updates)
+	admin("POST /api/updates/proxy", a.setGitHubProxy)
 	admin("POST /api/updates/{action}", a.manualUpdate)
 	admin("POST /api/security/{action}", a.securityAction)
 	api("GET /api/session", a.session)
