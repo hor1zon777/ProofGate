@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ScrollText, ChevronLeft, ChevronRight, LoaderCircle } from '@lucide/vue'
 import { api, app, stages, siteLabel, time, owner, errorText, type Entry } from './app'
@@ -138,24 +139,24 @@ function resetFilters() {
   <section class="card">
     <div class="card-head">
       <div class="tools">
-        <select v-model="app.selected" aria-label="筛选站点">
+        <AdminSelect v-model="app.selected" aria-label="筛选站点">
           <option v-if="owner" value="">全部站点</option>
           <option v-for="s in app.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select>
+        </AdminSelect>
         <template v-if="!audit">
-          <select v-model="action" aria-label="筛选动作">
+          <AdminSelect v-model="action" aria-label="筛选动作">
             <option value="">全部动作</option>
             <option v-for="a in actions" :key="a">{{ a }}</option>
-          </select>
-          <select v-model="stage" aria-label="筛选阶段">
+          </AdminSelect>
+          <AdminSelect v-model="stage" aria-label="筛选阶段">
             <option value="">全部阶段</option>
             <option v-for="(v, k) in stages" :value="k" :key="k">{{ v }}</option>
-          </select>
-          <select v-model.number="hours" aria-label="时间范围">
+          </AdminSelect>
+          <AdminSelect v-model.number="hours" aria-label="时间范围">
             <option :value="24">最近 24 小时</option>
             <option :value="168">最近 7 天</option>
             <option :value="720">最近 30 天</option>
-          </select>
+          </AdminSelect>
         </template>
       </div>
       <button class="link" @click="resetFilters">重置</button>

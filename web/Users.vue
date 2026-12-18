@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
 import { UserPlus, Copy, Check, Users, KeyRound } from '@lucide/vue'
 import { api, app, roleName, roleGrants, notify, siteLabel, time, errorText, type User } from './app'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
+
 type Member = User & { active: number; last_login: number; expires: number }
 const otp = ref<InstanceType<typeof OTP>>()
 const list = ref<Member[]>([]),
@@ -61,7 +64,7 @@ async function submit() {
         m.active === -1 ? {} : { code: code.value, active: !m.active },
       )
       await otp.value?.showSuccess()
-      open('')
+      await dialog.value?.close()
       notify('成员状态已更新')
     }
     await load()
@@ -162,6 +165,7 @@ onMounted(load)
     </div>
   </div>
   <Modal
+    ref="dialog"
     v-if="mode"
     :title="mode === 'invite' ? '邀请成员' : mode === 'result' ? '邀请链接已生成' : '更改成员状态'"
     :busy="busy"
@@ -174,18 +178,18 @@ onMounted(load)
         </FormField>
         <label class="field">
           角色
-          <select v-model="role">
+          <AdminSelect v-model="role">
             <option v-if="app.sites.length" value="reader">站点只读</option>
             <option v-if="app.sites.length" value="operator">策略编辑</option>
             <option v-if="app.sites.length" value="key">密钥管理</option>
             <option value="backup">备份管理员</option>
-          </select>
+          </AdminSelect>
         </label>
         <label class="field" v-if="role !== 'backup'">
           授权站点
-          <select v-model="target">
+          <AdminSelect v-model="target">
             <option v-for="s in app.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </select>
+          </AdminSelect>
         </label>
         <template v-else>
           <div class="notice warn">
@@ -217,7 +221,7 @@ onMounted(load)
       </template>
       <div class="notice danger" v-if="formError">{{ formError }}</div>
       <div class="form-actions">
-        <button class="btn" type="button" :disabled="busy" @click="open('')">
+        <button class="btn" type="button" :disabled="busy" @click="dialog?.close()">
           {{ mode === 'result' ? '关闭' : '取消' }}
         </button>
         <button class="btn primary" v-if="mode !== 'result'" :disabled="busy">

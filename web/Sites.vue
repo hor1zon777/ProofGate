@@ -25,6 +25,8 @@ const otp = ref<InstanceType<typeof OTP>>()
 const branded = ref<Site>()
 import OTP from './OTP.vue'
 import KeyList from './KeyList.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
+
 const inspect = ref<Site>()
 const starts = ref(''),
   overlap = ref(15),
@@ -114,7 +116,7 @@ async function submit() {
         active: form.value.active,
       })
       await otp.value?.showSuccess()
-      mode.value = ''
+      await dialog.value?.close()
       notify('站点配置已保存')
     } else if (s) {
       const result = await api<{ secret: string }>('sites/' + s.id + '/key', {
@@ -134,7 +136,7 @@ async function submit() {
         secret.value = result.secret
         mode.value = 'secret'
       } else {
-        mode.value = ''
+        await dialog.value?.close()
         notify('密钥已撤销，站点已停用')
       }
     }
@@ -265,7 +267,7 @@ async function saveKey() {
     <KeyList :site="inspect.id" />
   </Modal>
   <Appearance v-if="branded" :site="branded" @close="branded = undefined" />
-  <Modal v-if="mode" :title="labels[mode]" :busy="busy" @close="open('')">
+  <Modal ref="dialog" v-if="mode" :title="labels[mode]" :busy="busy" @close="open('')">
     <form @submit.prevent="submit" v-if="mode !== 'secret'" class="stack">
       <template v-if="mode === 'create' || mode === 'edit'">
         <FormField label="站点名称">
@@ -341,7 +343,7 @@ async function saveKey() {
       </template>
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button class="btn" type="button" :disabled="busy" @click="open('')">取消</button>
+        <button class="btn" type="button" :disabled="busy" @click="dialog?.close()">取消</button>
         <button
           :class="['btn', mode === 'revoke' ? 'destructive' : 'primary']"
           :disabled="busy || (mode === 'key' && !permissions.length)"
@@ -377,7 +379,7 @@ async function saveKey() {
           <Copy v-else />
           {{ copied ? '已复制' : '复制两项配置' }}
         </button>
-        <button class="btn primary" @click="open('')">已妥善保存</button>
+        <button class="btn primary" @click="dialog?.close()">已妥善保存</button>
       </div>
     </div>
   </Modal>

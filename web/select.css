@@ -1,0 +1,50 @@
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+  select {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--float);
+    background: var(--surface);
+    color: var(--dim);
+    max-height: min(48dvh, 340px);
+    max-width: calc(100vw - 24px);
+    scrollbar-width: thin;
+  }
+  option {
+    border-radius: 6px;
+    font-size: 13px;
+    padding: 7px 9px;
+    gap: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  option:checked {
+    background: var(--active);
+    color: var(--brand);
+  }
+  option::checkmark {
+    order: 1;
+    margin-left: auto;
+    color: var(--brand);
+  }
+  option:is(:hover, :focus-visible):enabled {
+    background: var(--inset);
+    color: var(--fg);
+    outline-offset: -2px;
+  }
+}

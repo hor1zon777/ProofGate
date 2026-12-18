@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { ref, onMounted } from 'vue'
 import { ShieldCheck, Fingerprint, Monitor, History, TriangleAlert, KeyRound } from '@lucide/vue'
@@ -6,6 +7,7 @@ import { api, notify, time, errorText } from './app'
 import { passkey } from './passkey'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
 
 type Login = {
   id: number
@@ -117,11 +119,12 @@ async function submit() {
         mode.value === 'revoke' &&
         (id.value === 'all' || data.value?.sessions.some((s) => s.id === id.value && s.current))
       ) {
+        await dialog.value?.close()
         location.reload()
         return
       }
     }
-    open()
+    await dialog.value?.close()
     notify('安全中心已更新')
     await load()
   } catch (e) {
@@ -310,11 +313,11 @@ onMounted(load)
       </div>
     </section>
   </div>
-  <Modal v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
+  <Modal ref="dialog" v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
     <div v-if="mode === 'show'" class="stack">
       <p class="notice warn">只显示一次，请离线保存。每个恢复码只能使用一次。</p>
       <pre class="info-block">{{ codes.join('\n') }}</pre>
-      <button class="btn" @click="open()">已保存恢复码</button>
+      <button class="btn" @click="dialog?.close()">已保存恢复码</button>
     </div>
     <form v-else class="stack" @submit.prevent="submit">
       <FormField v-if="mode === 'bind'" label="验证器名称">
@@ -325,11 +328,11 @@ onMounted(load)
         <input v-model.trim="result" required maxlength="120" />
       </FormField>
       <FormField v-if="mode === 'approve'" label="审批结果">
-        <select v-model="result" required>
+        <AdminSelect v-model="result" required>
           <option value="">请选择</option>
           <option value="approved">批准</option>
           <option value="rejected">拒绝</option>
-        </select>
+        </AdminSelect>
       </FormField>
       <p v-if="mode === 'codes'" class="notice warn">将立即作废所有旧恢复码。</p>
       <FormField v-if="mode === 'remove'" label="输入完整编号以确认移除">
@@ -339,7 +342,7 @@ onMounted(load)
       <OTP ref="otp" :disabled="busy" v-if="!['resolve', 'revoke'].includes(mode)" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" :disabled="busy" @click="open()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
         <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
       </div>
     </form>

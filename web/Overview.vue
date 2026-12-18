@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FilterPopover from './FilterPopover.vue'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import {
@@ -174,22 +175,22 @@ function resetFilters() {
       </p>
     </div>
     <div class="tools">
-      <select v-model="app.selected" aria-label="站点筛选">
+      <AdminSelect v-model="app.selected" aria-label="站点筛选">
         <option v-if="owner" value="">全部站点</option>
         <option v-for="s in app.sites" :value="s.id" :key="s.id">{{ s.name }}</option>
-      </select>
-      <select v-model.number="hours" aria-label="时间范围">
+      </AdminSelect>
+      <AdminSelect v-model.number="hours" aria-label="时间范围">
         <option :value="24">最近 24 小时</option>
         <option :value="168">最近 7 天</option>
         <option :value="720">最近 30 天</option>
-      </select>
+      </AdminSelect>
       <FilterPopover :active="!!(action || version)" @reset="resetFilters">
         <label class="field">
           业务动作
-          <select v-model="action" aria-label="业务动作">
+          <AdminSelect v-model="action" aria-label="业务动作">
             <option value="">全部动作</option>
             <option v-for="a in actions" :key="a">{{ a }}</option>
-          </select>
+          </AdminSelect>
         </label>
         <label class="field">
           策略版本

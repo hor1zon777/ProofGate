@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import VersionBadge from './VersionBadge.vue'
 import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent, watch } from 'vue'
 import {
@@ -38,6 +39,7 @@ import PolicyView from './Policy.vue'
 import Logs from './Logs.vue'
 import UsersView from './Users.vue'
 import Backups from './Backups.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
 
 const otp = ref<InstanceType<typeof OTP>>()
 const Protection = defineAsyncComponent(() => import('./Protection.vue'))
@@ -95,10 +97,15 @@ const menus = computed(() => {
   ].filter((n) => n.show)
 })
 const current = computed(() => menus.value.find((n) => n.id === route.value) || menus.value[0])
-function go() {
-  if (current.value?.id === 'policy' && location.hash !== '#policy' && editor.value?.leave() === false) {
-    history.replaceState(null, '', '#policy')
-    return
+async function go() {
+  const target = location.hash
+  if (editor.value && target !== '#policy') {
+    const accepted = await editor.value.leave('离开风控策略')
+    if (target !== location.hash) return
+    if (!accepted) {
+      history.replaceState(null, '', '#policy')
+      return
+    }
   }
   const next = new URLSearchParams(location.hash.slice(1)).get('invite')
   if (next) {
@@ -147,7 +154,7 @@ onBeforeUnmount(() => {
   clearInterval(poll)
 })
 async function reload() {
-  if (editor.value?.leave() === false) return
+  if (editor.value && !(await editor.value.leave('刷新数据'))) return
   reloading.value = true
   try {
     await refreshSites()
@@ -181,7 +188,7 @@ async function savePassword() {
   try {
     await api('password', password.value)
     await otp.value?.showSuccess()
-    showPassword.value = false
+    await dialog.value?.close()
     app.user = null
     app.sites = []
   } catch (e) {
@@ -328,12 +335,12 @@ async function savePassword() {
               <h1>接入指南</h1>
               <p>在业务网页中引入 ProofGate</p>
             </div>
-            <select v-model="app.selected" aria-label="选择站点">
+            <AdminSelect v-model="app.selected" aria-label="选择站点">
               <option value="">通用示例</option>
               <option v-for="s in app.sites.filter((v) => v.id !== 'local_demo')" :value="s.id" :key="s.id">
                 {{ s.name }}
               </option>
-            </select>
+            </AdminSelect>
           </div>
           <div class="card pad">
             <Guide
@@ -345,7 +352,7 @@ async function savePassword() {
       </main>
     </div>
     <Profile v-if="showProfile" :user="app.user" @close="showProfile = false" />
-    <Modal v-if="showPassword" title="修改密码" :busy="pending" @close="showPassword = false">
+    <Modal ref="dialog" v-if="showPassword" title="修改密码" :busy="pending" @close="showPassword = false">
       <form class="stack" @submit.prevent="savePassword">
         <PasswordField
           label="当前密码"
@@ -365,7 +372,7 @@ async function savePassword() {
         <p class="small">密码修改后，所有设备需要重新登录。</p>
         <div v-if="passwordError" class="notice danger">{{ passwordError }}</div>
         <div class="form-actions">
-          <button class="btn" type="button" :disabled="pending" @click="showPassword = false">取消</button>
+          <button class="btn" type="button" :disabled="pending" @click="dialog?.close()">取消</button>
           <button class="btn primary" :disabled="pending">确认修改</button>
         </div>
       </form>

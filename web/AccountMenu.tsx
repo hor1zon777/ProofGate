@@ -1,5 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { ExitIcon, GearIcon, PersonIcon } from '@radix-ui/react-icons'
+import { createRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { defineComponent, h, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 
@@ -11,6 +12,7 @@ export default defineComponent({
   emits: ['profile', 'logout'],
   setup(props, { emit }) {
     const host = ref<HTMLDivElement>()
+    const content = createRef<HTMLDivElement>()
     let root: ReturnType<typeof createRoot>
     let menuOpen = false
     onMounted(() => {
@@ -27,6 +29,8 @@ export default defineComponent({
             modal={false}
             onOpenChange={(open) => {
               menuOpen = open
+              // Reopening during the exit animation skips Radix's mount autofocus.
+              if (open) content.current?.focus({ preventScroll: true })
             }}
           >
             <DropdownMenu.Trigger className="account-avatar" aria-label="账户菜单">
@@ -34,11 +38,18 @@ export default defineComponent({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
+                ref={content}
                 className="account-menu"
                 side="bottom"
                 align="end"
                 sideOffset={6}
                 collisionPadding={10}
+                onInteractOutside={(event) => {
+                  // The trigger already toggles the menu, even while it is animating out.
+                  if (event.target instanceof Node && host.value?.contains(event.target)) {
+                    event.preventDefault()
+                  }
+                }}
                 onCloseAutoFocus={(event) => {
                   // A delayed Escape cleanup must not steal focus from a reopened menu.
                   if (menuOpen) event.preventDefault()

@@ -30,7 +30,7 @@ function validate(event: Event) {
 }
 // Resetting a draft or restoring defaults updates the value without an input event.
 onUpdated(() => {
-  const field = labelEl.value?.control as Control | null
+  const field = labelEl.value?.querySelector<Control>('input, textarea, select')
   if (message.value && field && message.value !== field.validationMessage) updateError(field)
 })
 </script>

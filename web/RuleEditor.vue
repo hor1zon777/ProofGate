@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { Plus, ChevronUp, ChevronDown, Trash2, ListFilter } from '@lucide/vue'
 import { canEdit, type Policy, type CustomRule } from './app'
 defineProps<{ disabled: boolean }>()
@@ -98,16 +99,16 @@ function setDate(rule: CustomRule, key: 'starts' | 'expires', e: Event) {
         </div>
       </div>
       <div class="tools">
-        <select v-model="rule.match" aria-label="条件组合">
+        <AdminSelect v-model="rule.match" aria-label="条件组合">
           <option value="all">全部条件成立</option>
           <option value="any">任一条件成立</option>
-        </select>
+        </AdminSelect>
         <span class="small muted">时执行</span>
-        <select v-model="rule.effect" aria-label="处置方式">
+        <AdminSelect v-model="rule.effect" aria-label="处置方式">
           <option value="boost">提高难度</option>
           <option value="step_up">追加身份验证</option>
           <option value="deny">拒绝请求</option>
-        </select>
+        </AdminSelect>
       </div>
       <ConditionGroup :group="rule" :depth="1" />
       <details>

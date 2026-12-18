@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { Plus, Trash2 } from '@lucide/vue'
 import { type Group } from './app'
 const props = defineProps<{ group: Group; depth: number }>()
@@ -24,15 +25,15 @@ function addGroup() {
 </script>
 <template>
   <div class="criteria" v-for="(c, n) in group.conditions" :key="n">
-    <select v-model="c.signal" aria-label="信号">
+    <AdminSelect v-model="c.signal" aria-label="信号">
       <option v-for="(name, key) in options" :value="key" :key="key">{{ name }}</option>
-    </select>
-    <select v-model="c.op" aria-label="比较方式">
+    </AdminSelect>
+    <AdminSelect v-model="c.op" aria-label="比较方式">
       <option value="gte">大于等于</option>
       <option value="lt">小于</option>
       <option value="unknown">未知</option>
       <option value="eq">等于</option>
-    </select>
+    </AdminSelect>
     <input
       v-if="c.op !== 'unknown'"
       type="number"
@@ -68,10 +69,10 @@ function addGroup() {
   </button>
   <div class="nested stack" v-for="(child, i) in group.groups" :key="i">
     <div class="spread">
-      <select v-model="child.match" aria-label="子组组合">
+      <AdminSelect v-model="child.match" aria-label="子组组合">
         <option value="all">全部成立 AND</option>
         <option value="any">任一成立 OR</option>
-      </select>
+      </AdminSelect>
       <button
         type="button"
         class="icon-btn"
@@ -101,7 +102,7 @@ function addGroup() {
   .criteria {
     grid-template-columns: minmax(0, 1fr) 76px 36px;
   }
-  .criteria select:first-child {
+  .criteria :deep(:is(select, .select-trigger):first-child) {
     grid-column: 1/-1;
   }
 }

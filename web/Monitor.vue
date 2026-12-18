@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import {
   Pause,
@@ -139,10 +140,10 @@ const resources = computed(() => {
       </p>
     </div>
     <div class="tools">
-      <select v-model="app.selected" aria-label="流量范围">
+      <AdminSelect v-model="app.selected" aria-label="流量范围">
         <option value="" v-if="owner">全部站点</option>
         <option v-for="s in app.sites" :value="s.id" :key="s.id">{{ s.name }}</option>
-      </select>
+      </AdminSelect>
       <button class="btn" @click="paused = !paused">
         <Play v-if="paused" />
         <Pause v-else />

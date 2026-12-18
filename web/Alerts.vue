@@ -5,6 +5,8 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { BellRing, ShieldCheck, Settings2, Clock3, Check, Info, LoaderCircle } from '@lucide/vue'
 import { api, app, time, errorText, notify } from './app'
 import Modal from './Modal.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
+
 type Incident = {
   id: string
   kind: string
@@ -83,7 +85,7 @@ async function save() {
   error.value = ''
   try {
     await api('alerts/config', form.value)
-    form.value = undefined
+    await dialog.value?.close()
     await load()
     notify('已保存告警阈值')
   } catch (e) {
@@ -193,7 +195,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
   </div>
-  <Modal v-if="form && data" title="告警阈值" large :busy="pending" @close="form = undefined">
+  <Modal ref="dialog" v-if="form && data" title="告警阈值" large :busy="pending" @close="form = undefined">
     <form class="stack" @submit.prevent="save">
       <p class="small">
         流量和错误按近 60 秒累计，耗时按近 10 分钟每类接口最后 1,024
@@ -215,7 +217,7 @@ onBeforeUnmount(() => {
       <div class="spread wrap">
         <button class="link" type="button" @click="form = { ...data.defaults }">恢复默认值</button>
         <div class="tools">
-          <button type="button" class="btn" @click="form = undefined">取消</button>
+          <button type="button" class="btn" @click="dialog?.close()">取消</button>
           <button class="btn primary" :disabled="pending">保存阈值</button>
         </div>
       </div>

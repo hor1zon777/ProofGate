@@ -444,6 +444,8 @@ onBeforeUnmount(() => {
   </main>
 </template>
 <style>
+@import './select.css' (pointer: fine);
+
 .demo-nav {
   border-bottom: 1px solid var(--line);
   background: var(--surface);

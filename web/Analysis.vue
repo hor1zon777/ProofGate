@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FilterPopover from './FilterPopover.vue'
 import SectionTabs from './SectionTabs.vue'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -213,22 +214,22 @@ onMounted(load)
       <p>按业务、决策和计算环境比较验证表现。</p>
     </div>
     <div class="tools">
-      <select v-model="app.selected" aria-label="分析站点">
+      <AdminSelect v-model="app.selected" aria-label="分析站点">
         <option value="" v-if="owner">全部站点</option>
         <option v-for="s in app.sites" :value="s.id" :key="s.id">{{ s.name }}</option>
-      </select>
-      <select v-model.number="hours" aria-label="分析周期">
+      </AdminSelect>
+      <AdminSelect v-model.number="hours" aria-label="分析周期">
         <option :value="24">最近 24 小时</option>
         <option :value="168">最近 7 天</option>
         <option :value="720">最近 30 天</option>
-      </select>
+      </AdminSelect>
       <FilterPopover :active="!!(action || version)" @reset="reset">
         <label class="field">
           业务动作
-          <select v-model="action" aria-label="选择动作">
+          <AdminSelect v-model="action" aria-label="选择动作">
             <option value="">所有动作</option>
             <option v-for="a in actions" :key="a">{{ a }}</option>
-          </select>
+          </AdminSelect>
         </label>
         <label v-if="tab !== 'billing'" class="field">
           策略版本
@@ -283,9 +284,9 @@ onMounted(load)
             <p v-else-if="tab === 'devices'">成功计算耗时来自客户端，按所选时间范围内全部成功样本统计。</p>
             <p v-else>优先使用人工复核结论，其次使用业务反馈。未知结论不计入正常或滥用样本。</p>
           </div>
-          <select v-if="devices" aria-label="设备维度" v-model="dim">
+          <AdminSelect v-if="devices" aria-label="设备维度" v-model="dim">
             <option v-for="(v, k) in dims" :key="k" :value="k">{{ v }}</option>
-          </select>
+          </AdminSelect>
         </div>
         <div v-if="!active" class="empty">
           <ChartNoAxesColumn />

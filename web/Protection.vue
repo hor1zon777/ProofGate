@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import { onMounted, ref } from 'vue'
 import { Vault, ShieldCheck, FileDown, Clock3, KeyRound } from '@lucide/vue'
@@ -6,6 +7,8 @@ import { api, response, errorText, notify, time } from './app'
 import KeyList from './KeyList.vue'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
+
 type Status = {
   private: boolean
   files: number
@@ -89,7 +92,7 @@ async function submit() {
       setTimeout(() => URL.revokeObjectURL(link.href), 10000)
     }
     await otp.value?.showSuccess()
-    open()
+    await dialog.value?.close()
     await load()
   } catch (e) {
     otp.value?.showError(e)
@@ -202,14 +205,14 @@ async function submit() {
       </div>
     </section>
   </div>
-  <Modal v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
+  <Modal ref="dialog" v-if="mode" :title="titles[mode]" :busy="busy" @close="open()">
     <form class="stack" @submit.prevent="submit">
       <template v-if="mode === 'rotation'">
         <label class="field">
           密钥用途
-          <select v-model="purpose">
+          <AdminSelect v-model="purpose">
             <option v-for="(name, key) in names" :key="key" :value="key">{{ name }}</option>
-          </select>
+          </AdminSelect>
         </label>
         <label class="check-line">
           <input type="checkbox" v-model="revoke" />
@@ -238,7 +241,7 @@ async function submit() {
       <OTP ref="otp" :disabled="busy" v-model="code" />
       <div v-if="error" class="notice danger">{{ error }}</div>
       <div class="form-actions">
-        <button type="button" class="btn" :disabled="busy" @click="open()">取消</button>
+        <button type="button" class="btn" :disabled="busy" @click="dialog?.close()">取消</button>
         <button class="btn primary" :disabled="busy">确认{{ titles[mode] }}</button>
       </div>
     </form>

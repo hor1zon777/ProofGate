@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import SectionTabs from './SectionTabs.vue'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
@@ -24,6 +25,8 @@ import {
 import { api, response, canBackup as can, time, size, errorText, notify, APIError, app } from './app'
 import Modal from './Modal.vue'
 import OTP from './OTP.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
+
 interface Plan {
   enabled: boolean
   zone: string
@@ -256,7 +259,7 @@ async function submit() {
       result = action === 'check' ? '备份完整性和外键检查均通过' : titles[action] + '已完成'
     }
     await otp.value?.showSuccess()
-    open()
+    await dialog.value?.close()
     feedback.value = result
     await load()
   } catch (e) {
@@ -525,6 +528,7 @@ function doNow(action: string, item: Item) {
     </template>
   </div>
   <Modal
+    ref="dialog"
     v-if="mode"
     :title="titles[mode]"
     :busy="working"
@@ -550,17 +554,17 @@ function doNow(action: string, item: Item) {
           </FormField>
           <label class="field">
             执行间隔
-            <select v-model.number="plan.every">
+            <AdminSelect v-model.number="plan.every">
               <option v-for="n in [1, 6, 12, 24]" :value="n" :key="n">每 {{ n }} 小时</option>
-            </select>
+            </AdminSelect>
           </label>
           <label class="field">
             基准时间
-            <select v-model.number="plan.hour">
+            <AdminSelect v-model.number="plan.hour">
               <option v-for="i in 24" :key="i" :value="i - 1">
                 {{ String(i - 1).padStart(2, '0') }}:00
               </option>
-            </select>
+            </AdminSelect>
           </label>
           <FormField label="最近自动备份保留数">
             <input v-model.number="plan.daily" type="number" min="1" max="60" required />
@@ -672,7 +676,7 @@ function doNow(action: string, item: Item) {
       </div>
       <div class="notice danger" v-if="error">{{ error }}</div>
       <div v-if="!working" class="form-actions">
-        <button type="button" class="btn" @click="open()">
+        <button type="button" class="btn" @click="dialog?.close()">
           {{ error || mode === 'preview' ? '关闭' : '取消' }}
         </button>
         <button

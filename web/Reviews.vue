@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { ref, watch } from 'vue'
 import { ListChecks, RefreshCw } from '@lucide/vue'
 import { api, time, canEdit, reasons, errorText, notify, type Site } from './app'
 import Modal from './Modal.vue'
+const dialog = ref<InstanceType<typeof Modal>>()
+
 type Row = {
   id: string
   at: number
@@ -51,7 +54,7 @@ async function review(label: string) {
   pending.value = true
   try {
     await api('sites/' + props.site.id + '/decisions/' + d.id + '/review', { label, previous: d.review })
-    detail.value = undefined
+    await dialog.value?.close()
     notify('复核记录已更新')
     await load()
   } catch (e) {
@@ -82,14 +85,14 @@ const labels: Record<string, string> = {
       <span class="small muted">最近 30 天内最新 100 条匹配记录</span>
     </div>
     <div class="tools filters">
-      <select v-model="action" aria-label="筛选动作">
+      <AdminSelect v-model="action" aria-label="筛选动作">
         <option value="">全部动作</option>
         <option v-for="a in site.actions" :key="a">{{ a }}</option>
-      </select>
-      <select v-model="effect" aria-label="筛选决策">
+      </AdminSelect>
+      <AdminSelect v-model="effect" aria-label="筛选决策">
         <option value="">全部决策</option>
         <option v-for="(v, k) in effects" :key="k" :value="k">{{ v }}</option>
-      </select>
+      </AdminSelect>
       <input v-model.trim="flow" placeholder="按完整挑战 ID 查询" @keyup.enter="load" />
       <button class="btn" @click="load">
         <RefreshCw />
@@ -141,7 +144,7 @@ const labels: Record<string, string> = {
       </table>
     </div>
   </section>
-  <Modal v-if="detail" title="决策详情" :busy="pending" @close="detail = undefined">
+  <Modal ref="dialog" v-if="detail" title="决策详情" :busy="pending" @close="detail = undefined">
     <div class="stack">
       <dl class="details">
         <dt>挑战</dt>

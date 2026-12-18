@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { api, notify, errorText, type Site } from './app'
 import Modal from './Modal.vue'
 import './widget.css'
+const dialog = ref<InstanceType<typeof Modal>>()
 const props = defineProps<{ site: Site }>()
 const emit = defineEmits<{ close: [] }>()
 const value = ref({ brand: '', color: '#345bf1', logo: '', size: 'normal' })
@@ -44,7 +45,7 @@ async function submit() {
   error.value = ''
   try {
     await api(endpoint, value.value)
-    emit('close')
+    await dialog.value?.close()
     notify('已更新组件外观')
   } catch (e) {
     error.value = errorText(e)
@@ -54,7 +55,7 @@ async function submit() {
 }
 </script>
 <template>
-  <Modal title="组件外观" :busy="busy" @close="emit('close')">
+  <Modal ref="dialog" title="组件外观" :busy="busy" @close="emit('close')">
     <div v-if="!loaded" class="notice">{{ error || '正在读取站点配置…' }}</div>
     <form v-else class="stack" @submit.prevent="submit">
       <div class="spread wrap">
@@ -123,7 +124,7 @@ async function submit() {
       </div>
       <p v-if="error" role="alert" class="notice danger">{{ error }}</p>
       <div class="form-actions">
-        <button type="button" class="btn" @click="emit('close')">取消</button>
+        <button type="button" class="btn" @click="dialog?.close()">取消</button>
         <button class="btn primary" :disabled="!loaded || busy">保存外观</button>
       </div>
     </form>

@@ -12,7 +12,9 @@ const id = useId()
 function outside(event: Event) {
   if (!host.value?.contains(event.target as Node)) open.value = false
 }
-function dismiss() {
+function dismiss(event: KeyboardEvent) {
+  // Let Escape close the nested select picker first.
+  if (event.target instanceof HTMLOptionElement) return
   open.value = false
   trigger.value?.focus()
 }
@@ -44,13 +46,22 @@ onBeforeUnmount(stop)
       筛选
       <span v-if="active" class="dot" aria-label="筛选已启用"></span>
     </button>
-    <div :id="id" v-show="open" class="filter-panel stack" role="group" aria-label="筛选条件">
-      <div class="spread">
-        <b>筛选条件</b>
-        <button type="button" class="link" @click="$emit('reset')">重置筛选</button>
+    <Transition name="dropdown">
+      <div
+        :id="id"
+        v-show="open"
+        :inert="!open"
+        class="filter-panel stack"
+        role="group"
+        aria-label="筛选条件"
+      >
+        <div class="spread">
+          <b>筛选条件</b>
+          <button type="button" class="link" @click="$emit('reset')">重置筛选</button>
+        </div>
+        <slot />
       </div>
-      <slot />
-    </div>
+    </Transition>
   </div>
 </template>
 
@@ -75,9 +86,9 @@ onBeforeUnmount(stop)
   border-radius: 11px;
   box-shadow: var(--float);
   padding: 15px;
-  animation: appear var(--fast);
+  transform-origin: top right;
 }
-.filter-panel :deep(select) {
+.filter-panel :deep(:is(select, .select-trigger)) {
   width: 100%;
   max-width: 100%;
 }

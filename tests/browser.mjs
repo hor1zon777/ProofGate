@@ -73,6 +73,10 @@ try {
   const page = (screen = await context.newPage())
   page.setDefaultTimeout(9000)
   page.on('pageerror', (e) => errors.push(e.message))
+  page.on('dialog', async (d) => {
+    errors.push('Unexpected browser dialog: ' + d.type())
+    await d.dismiss()
+  })
   let expectDeniedLogin = false
   let expectInvalidOTP = false
   page.on('console', (msg) => {
@@ -140,6 +144,39 @@ try {
   await page.locator('.trend canvas').waitFor()
   const avatar = button('账户菜单')
   const accountMenu = page.getByRole('menu')
+  const menuAnimation = () => accountMenu.evaluate((el) => getComputedStyle(el).animationName)
+  const waitForMenuAnimation = () =>
+    accountMenu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+  async function checkDropdownExit(panel, close) {
+    const exit = await panel.evaluateHandle((el) => {
+      const state = { started: false }
+      el.addEventListener('animationstart', (event) => {
+        if (event.target === el && event.animationName === 'dropdown-out') state.started = true
+      })
+      return state
+    })
+    await close()
+    await panel.waitFor({ state: 'hidden' })
+    assert.ok((await exit.jsonValue()).started)
+    await exit.dispose()
+  }
+  async function checkDialogExit(panel, close) {
+    const state = await panel.evaluateHandle((el) => {
+      const result = { backdrop: '', finished: false }
+      el.addEventListener('animationstart', (event) => {
+        if (event.animationName === 'dialog-out' && el.open)
+          result.backdrop = getComputedStyle(el, '::backdrop').animationName
+      })
+      el.addEventListener('animationend', (event) => {
+        if (event.animationName === 'dialog-out') result.finished = true
+      })
+      return result
+    })
+    await close()
+    await panel.waitFor({ state: 'detached' })
+    assert.deepEqual(await state.jsonValue(), { backdrop: 'backdrop-out', finished: true })
+    await state.dispose()
+  }
   const menuItem = (name) => accountMenu.getByRole('menuitem', { name, exact: true })
   async function checkMenuPosition() {
     await accountMenu.waitFor()
@@ -157,6 +194,7 @@ try {
   assert.equal(await accountMenu.count(), 0)
   await avatar.click()
   await checkMenuPosition()
+  assert.equal(await menuAnimation(), 'none')
   assert.equal(await accountMenu.locator('.account-avatar').innerText(), await avatar.innerText())
   assert.deepEqual(await accountMenu.getByRole('menuitem').allTextContents(), [
     '个人资料',
@@ -169,19 +207,36 @@ try {
   const profile = page.getByRole('dialog', { name: '个人资料' })
   await profile.getByLabel('姓名').fill('林悦')
   await profile.getByLabel('电子邮件').fill('lin@example.com')
-  await click('保存资料')
-  await profile.waitFor({ state: 'hidden' })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await checkDialogExit(page.locator('dialog'), () => click('保存资料'))
+  const changePassword = button('修改密码')
+  await changePassword.click()
+  await checkDialogExit(page.locator('dialog'), async () => {
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  })
+  assert.ok(await changePassword.evaluate((el) => el === document.activeElement))
+  await changePassword.click()
+  await click('取消')
+  await page.locator('dialog').waitFor({ state: 'detached' })
   await page.reload()
   await avatar.click()
   await accountMenu.getByText('林悦').waitFor()
   await accountMenu.getByText('lin@example.com').waitFor()
+  assert.equal(await menuAnimation(), 'dropdown-in')
+  await waitForMenuAnimation()
+  await checkMenuPosition()
   await snap('account-menu')
   await page.screenshot({
     path: join(root, 'account-preview.png'),
     clip: { x: 1040, y: 0, width: 400, height: 320 },
   })
-  await page.keyboard.press('Escape')
-  await accountMenu.waitFor({ state: 'hidden' })
+  await avatar.dblclick()
+  await waitForMenuAnimation()
+  await checkMenuPosition()
+  assert.ok(await accountMenu.evaluate((el) => el.contains(document.activeElement)))
+  await checkDropdownExit(accountMenu, () => page.keyboard.press('Escape'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await avatar.press('ArrowDown')
   await menuItem('设置').click()
   await page.waitForURL((url) => url.hash === '#security')
@@ -371,17 +426,99 @@ try {
   await page.locator('aside').waitFor({ state: 'hidden' })
   assert.ok(await drawerButton.evaluate((el) => document.activeElement === el))
   await desktop()
-  await page.locator('[aria-label="时间范围"]').selectOption('168')
+  const timeRange = page.getByLabel('时间范围', { exact: true })
+  const pickerAnimation = (select) =>
+    select.evaluate((el) => getComputedStyle(el, '::picker(select)').animationName)
+  const customPicker = await timeRange.evaluate((el) => getComputedStyle(el).appearance === 'base-select')
+  if (customPicker) assert.equal(await pickerAnimation(timeRange), 'none')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  if (customPicker) {
+    await timeRange.click()
+    assert.equal(await pickerAnimation(timeRange), 'dropdown-in')
+    await page.keyboard.press('Escape')
+    assert.equal(await pickerAnimation(timeRange), 'dropdown-out')
+    await timeRange.locator('option').first().waitFor({ state: 'hidden' })
+  }
+  await timeRange.selectOption('168')
+  const filterPanel = page.locator('.filter-panel')
   await click('筛选')
-  await page.locator('[aria-label="业务动作"]').selectOption('demo')
+  assert.equal(await filterPanel.evaluate((el) => getComputedStyle(el).animationName), 'dropdown-in')
+  const actionPicker = filterPanel.getByLabel('业务动作')
+  if (customPicker) {
+    await actionPicker.click()
+    await actionPicker.locator('option').first().waitFor({ state: 'visible' })
+    await page.keyboard.press('Escape')
+    await actionPicker.locator('option').first().waitFor({ state: 'hidden' })
+    assert.equal(await button('筛选').getAttribute('aria-expanded'), 'true')
+  }
+  await actionPicker.selectOption('demo')
   await page.getByLabel('策略版本', { exact: true }).press('Escape')
   assert.equal(await button('筛选').getAttribute('aria-expanded'), 'false')
   await click('筛选')
-  assert.equal(await page.locator('[aria-label="业务动作"]').inputValue(), 'demo')
+  assert.equal(await actionPicker.inputValue(), 'demo')
   await click('重置筛选')
-  assert.equal(await page.locator('[aria-label="业务动作"]').inputValue(), '')
-  await page.locator('main h1').click()
-  await page.locator('.filter-panel').waitFor({ state: 'hidden' })
+  assert.equal(await actionPicker.inputValue(), '')
+  await checkDropdownExit(filterPanel, () => page.locator('main h1').click())
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const phone = await browser.newPage({
+    storageState: await context.storageState(),
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  await phone.goto(origin + '/admin')
+  const phoneRange = phone.getByLabel('时间范围', { exact: true })
+  assert.ok(await phone.evaluate(() => matchMedia('(pointer: coarse)').matches))
+  if (customPicker) {
+    assert.equal(await phoneRange.evaluate((el) => getComputedStyle(el).appearance), 'base-select')
+    await phoneRange.tap()
+    assert.equal(await pickerAnimation(phoneRange), 'dropdown-in')
+    const week = phoneRange.locator('option[value="168"]')
+    await week.tap()
+    assert.equal(await pickerAnimation(phoneRange), 'dropdown-out')
+    await week.waitFor({ state: 'hidden' })
+    assert.equal(await phoneRange.inputValue(), '168')
+    await phone.emulateMedia({ reducedMotion: 'reduce' })
+    await phoneRange.tap()
+    assert.equal(await pickerAnimation(phoneRange), 'none')
+    await phone.locator('main h1').tap()
+    await week.waitFor({ state: 'hidden' })
+  }
+  // Exercise touch browsers without customizable select support on the same build.
+  await phone.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS)
+    CSS.supports = (...args) => !args.join(' ').includes('base-select') && supports(...args)
+  })
+  await phone.emulateMedia({ reducedMotion: 'no-preference' })
+  await phone.reload()
+  const list = phone.getByRole('listbox')
+  const combo = (name) => phone.getByRole('combobox', { name, exact: true })
+  const rangeButton = combo('时间范围')
+  await rangeButton.tap()
+  assert.equal(await phone.locator('select:visible').count(), 0)
+  assert.equal(await list.evaluate((el) => getComputedStyle(el).animationName), 'dropdown-in')
+  await checkDropdownExit(list, () => list.getByRole('option', { name: '最近 7 天' }).tap())
+  assert.equal(await rangeButton.innerText(), '最近 7 天')
+  await rangeButton.tap()
+  await list.waitFor()
+  await phone.locator('main h1').tap()
+  await list.waitFor({ state: 'hidden' })
+  await phone.getByRole('button', { name: '筛选', exact: true }).tap()
+  await combo('业务动作').tap()
+  await list.waitFor()
+  await phone.keyboard.press('Escape')
+  await list.waitFor({ state: 'hidden' })
+  assert.ok(await combo('业务动作').isVisible())
+  await phone.goto(origin + '/admin#backups')
+  await phone.getByRole('button', { name: '编辑计划' }).tap()
+  await combo('基准时间').tap()
+  const lastHour = list.getByRole('option', { name: '23:00' })
+  await lastHour.tap()
+  await list.waitFor({ state: 'hidden' })
+  assert.equal(await combo('基准时间').innerText(), '23:00')
+  assert.equal(await phone.locator('dialog select').last().inputValue(), '23')
+  await checkDialogExit(phone.locator('dialog'), () => phone.keyboard.press('Escape'))
+  await phone.close()
   console.log('PASS web setup, TOTP enrollment, real dashboard')
   await nav('站点管理')
   const sitePort = await port()
@@ -402,14 +539,16 @@ try {
   await click('显示')
   const [id, secret] = await page.locator('dialog code').allTextContents()
   await click('已妥善保存')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await click('密钥记录')
   await text('站点凭据 v1')
-  await page.locator('dialog').getByRole('button', { name: '关闭' }).click()
+  await checkDialogExit(page.locator('dialog'), () => dialog.getByRole('button', { name: '关闭' }).click())
   await click('轮换密钥')
   await page.getByLabel('重叠期（分钟）').fill('30')
   await page.getByLabel('业务反馈', { exact: true }).uncheck()
   await snap('rotation')
-  await click('取消')
+  await checkDialogExit(page.locator('dialog'), () => click('取消'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page
     .locator('article')
     .filter({ hasText: '业务接入示例' })
@@ -492,12 +631,26 @@ try {
   console.log('PASS native form submit, Vue and React forms')
   console.log('PASS new site and cross-origin iframe on a separate Node.js business server')
   await nav('风控策略')
-  await page.locator('select[aria-label="选择站点"]').selectOption(id)
+  const policySite = page.getByLabel('选择站点', { exact: true })
+  await policySite.selectOption(id)
   const work = page.locator('input[type=number]').first()
   await work.fill('310')
-  page.once('dialog', (d) => d.accept())
-  await page.getByLabel('选择站点', { exact: true }).selectOption('local_demo')
-  await page.getByLabel('选择站点', { exact: true }).selectOption(id)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await policySite.selectOption('local_demo')
+  const switchSite = page.getByRole('dialog', { name: '切换站点？' })
+  assert.equal(await switchSite.evaluate((el) => getComputedStyle(el).animationName), 'dialog-in')
+  await checkDialogExit(page.locator('dialog'), () => click('取消'))
+  assert.equal(await policySite.inputValue(), id)
+  assert.equal(await work.inputValue(), '310')
+  await nav('数据总览')
+  await page.getByRole('dialog', { name: '离开风控策略？' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.waitForURL((url) => url.hash === '#policy')
+  assert.equal(await work.inputValue(), '310')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await policySite.selectOption('local_demo')
+  await switchSite.getByRole('button', { name: '切换站点' }).click()
+  await policySite.selectOption(id)
   assert.equal(await work.inputValue(), '310')
   // A second editor publishes while this tab still holds a v1 draft.
   const other = (await (await context.request.get(origin + '/api/sites')).json()).sites.find(
@@ -510,8 +663,8 @@ try {
     data: { ...other, code: codes.pop() },
   })
   assert.equal(changed.status(), 200)
-  page.once('dialog', (d) => d.accept())
   await click('刷新数据')
+  await dialog.getByRole('button', { name: '刷新数据' }).click()
   await page.getByLabel('work 冲突处理').selectOption('mine')
   await click('合并并重新模拟')
   await page
@@ -568,6 +721,8 @@ try {
   await snap('simulation')
   await click('关闭')
   await click('撤销修改')
+  await page.getByLabel('策略范围', { exact: true }).selectOption('')
+  await work.fill('330')
   await click('决策复核')
   await page.getByRole('button', { name: '复核', exact: true }).first().click()
   await click('标记正常')
@@ -576,6 +731,10 @@ try {
   await page.getByText('查看与回滚').first().click()
   await enterRecoveryCode()
   await click('回滚到此版本')
+  const rollback = page.getByRole('dialog', { name: /回滚到版本 v/ })
+  await rollback.getByRole('button', { name: '取消' }).click()
+  await click('回滚到此版本')
+  await rollback.getByRole('button', { name: '放弃草稿并回滚' }).click()
   await page.getByText(/v4 · 运行中/).waitFor()
   await click('封禁名单')
   await click('添加封禁')

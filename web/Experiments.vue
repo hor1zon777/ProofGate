@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { ref, watch, computed } from 'vue'
 import Evaluation from './Evaluation.vue'
 import { app, api, errorText, siteLabel, time } from './app'
@@ -176,10 +177,10 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value, 
   <section v-else class="card pad stack">
     <div class="spread wrap">
       <h2>风控对照实验</h2>
-      <select v-model="split" aria-label="对照方式">
+      <AdminSelect v-model="split" aria-label="对照方式">
         <option value="version">策略版本前后对比</option>
         <option value="rollout">同版本灰度对照</option>
-      </select>
+      </AdminSelect>
     </div>
     <p v-if="pending" class="small">正在汇总决策与业务反馈…</p>
     <p v-if="error" class="notice danger">{{ error }}</p>
@@ -195,16 +196,16 @@ watch(() => [props.site, props.action, props.version, props.hours, split.value, 
       <div v-if="selected" class="form-grid">
         <label class="field">
           评估对象
-          <select v-model="chosen">
+          <AdminSelect v-model="chosen">
             <option v-for="r in report.items" :key="key(r)" :value="key(r)">{{ label(r) }}</option>
-          </select>
+          </AdminSelect>
         </label>
         <label class="field">
           对照基线
-          <select v-model="baseline" :disabled="!references.length">
+          <AdminSelect v-model="baseline" :disabled="!references.length">
             <option v-if="!references.length" value="">没有可比基线</option>
             <option v-for="r in references" :key="key(r)" :value="key(r)">{{ label(r) }}</option>
-          </select>
+          </AdminSelect>
         </label>
       </div>
       <div v-else class="notice">当前范围暂无决策</div>

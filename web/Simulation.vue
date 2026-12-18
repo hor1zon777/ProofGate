@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import { ref, onMounted } from 'vue'
 import { api, errorText, reasons, type Site, type Policy } from './app'
 import Modal from './Modal.vue'
@@ -47,9 +48,9 @@ onMounted(simulate)
     <div class="stack">
       <div class="spread wrap">
         <b>{{ site.name }} · {{ scope || '全部动作' }}</b>
-        <select v-model.number="days" aria-label="模拟时段" :disabled="pending" @change="simulate">
+        <AdminSelect v-model.number="days" aria-label="模拟时段" :disabled="pending" @change="simulate">
           <option v-for="n in [1, 7, 30]" :key="n" :value="n">最近 {{ n }} 天</option>
-        </select>
+        </AdminSelect>
       </div>
       <div class="notice">
         根据历史风险信号回放草稿规则与灰度比例，最多 10,000

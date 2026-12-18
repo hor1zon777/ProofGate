@@ -1,18 +1,24 @@
 <script setup lang="ts">
+import AdminSelect from './AdminSelect.vue'
 import FormField from './FormField.vue'
 import SectionTabs from './SectionTabs.vue'
 import { draftPrefix, readDraft, clearDraft, mergeDraft, clone, type Draft } from './drafts'
 import { APIError } from './app'
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { History, CircleHelp, ShieldCheck, Ban, Plus, Save, Undo2 } from '@lucide/vue'
 import { api, app, canEdit, site, refreshSites, notify, errorText, warn, time, type Policy } from './app'
 import OTP from './OTP.vue'
 import Modal from './Modal.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
 import RuleEditor from './RuleEditor.vue'
 import Reviews from './Reviews.vue'
 import Evaluation from './Evaluation.vue'
 import GuardEditor from './GuardEditor.vue'
 import Simulation from './Simulation.vue'
+const mergeDialog = ref<InstanceType<typeof Modal>>()
+const dialog = ref<InstanceType<typeof Modal>>()
+const confirmation = ref<InstanceType<typeof ConfirmDialog>>()
+
 function deferMerge() {
   window.location.hash = '#dashboard'
 }
@@ -20,10 +26,15 @@ const otp = ref<InstanceType<typeof OTP>>()
 const code = ref('')
 type RecordItem = { actor: string; at: number; policy: string; version: number }
 type BanItem = { id: string; kind: string; subject: string; note: string; until_at: number }
-const selected = computed({
-  get: () => site.value?.id || '',
-  set: (v) => {
-    if (leave()) app.selected = v
+const selected = computed(() => site.value?.id || '')
+const requestedSite = ref('')
+const siteChoice = computed({
+  get: () => requestedSite.value || selected.value,
+  set: async (id: string) => {
+    if (id === selected.value || requestedSite.value) return
+    requestedSite.value = id
+    if (await leave('切换站点')) app.selected = id
+    requestedSite.value = ''
   },
 })
 const groups: {
@@ -223,23 +234,20 @@ function save() {
     savingError.value = true
   }
 }
-function leave() {
+async function leave(action: '切换站点' | '刷新数据' | '离开风控策略') {
   if (!changed.value || saved.value) return true
   save()
-  if (savingError.value) return window.confirm('无法写入本机草稿，确认放弃修改并离开？')
-  if (!window.confirm('保留当前标签页中的草稿并离开？取消可返回编辑。')) return false
-  return true
+  if (!confirmation.value) return false
+  return confirmation.value.ask({
+    title: action + '？',
+    message: savingError.value
+      ? '当前标签页无法保存草稿。继续操作将丢失未发布的修改。'
+      : '“' + site.value?.name + '”的策略草稿已保存在当前标签页，返回时可以继续编辑。',
+    action: savingError.value ? '放弃修改并继续' : action,
+    destructive: savingError.value,
+  })
 }
 defineExpose({ leave })
-function unload(e: BeforeUnloadEvent) {
-  if (changed.value) {
-    save()
-    e.preventDefault()
-    e.returnValue = true
-  }
-}
-window.addEventListener('beforeunload', unload)
-onBeforeUnmount(() => window.removeEventListener('beforeunload', unload))
 function reset(restore = false) {
   const s = site.value
   if (!s || !app.user) return
@@ -357,20 +365,28 @@ async function commit() {
   try {
     if (modal.value === 'ban') {
       await api('bans', { ...block.value, site: s.id })
+      await dialog.value?.close()
       block.value = { kind: 'ip', value: '', minutes: 60, note: '' }
       notify('封禁已生效')
     } else {
       if (!estimate.value || saved.value) return
-      if (modal.value === 'history' && changed.value && !confirm('回滚将放弃未发布的草稿，是否继续？'))
-        return
+      if (modal.value === 'history' && changed.value) {
+        const accepted = await confirmation.value?.ask({
+          title: '回滚到版本 v' + detail.value!.version + '？',
+          message: '回滚后，当前未发布的策略草稿将被丢弃。已发布的历史版本仍可查看。',
+          action: '放弃草稿并回滚',
+          destructive: true,
+        })
+        if (!accepted) return
+      }
       const policy = candidate()
       await api('sites/' + s.id, { ...s, policy, code: code.value })
       await otp.value?.showSuccess()
       await refreshSites()
+      await dialog.value?.close()
       reset()
       notify('策略已发布')
     }
-    modal.value = ''
     await load()
   } catch (e) {
     otp.value?.showError(e)
@@ -378,7 +394,7 @@ async function commit() {
       save()
       try {
         await refreshSites()
-        open('')
+        await dialog.value?.close()
         reset(true)
         await load()
         notify('线上策略已更新，请核对版本差异')
@@ -405,14 +421,15 @@ function showHistory(record: RecordItem) {
 }
 </script>
 <template>
+  <ConfirmDialog ref="confirmation" />
   <div class="page-head">
     <div>
       <h1>风控策略</h1>
       <p>按站点设置计算成本、硬性配额和风险响应。</p>
     </div>
-    <select v-if="site" v-model="selected" aria-label="选择站点">
+    <AdminSelect v-if="site" v-model="siteChoice" aria-label="选择站点">
       <option v-for="s in app.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
-    </select>
+    </AdminSelect>
   </div>
   <div v-if="!site" class="card empty">
     <ShieldCheck />
@@ -420,8 +437,8 @@ function showHistory(record: RecordItem) {
     <a href="#sites" class="btn primary">站点管理</a>
   </div>
   <div v-else class="stack">
-    <div v-if="savingError" class="notice danger">本机草稿存储不可用，请先保留修改再离开。</div>
-    <Modal v-if="saved && merged" title="合并策略草稿" large @close="deferMerge">
+    <div v-if="savingError" class="notice danger">无法保存草稿。刷新或关闭标签页将丢失修改，请先备份。</div>
+    <Modal ref="mergeDialog" v-if="saved && merged" title="合并策略草稿" large @close="deferMerge">
       <div class="stack">
         <p>
           草稿基于 v{{ saved.version }}，线上已更新到 v{{
@@ -436,15 +453,17 @@ function showHistory(record: RecordItem) {
           <p>原始 {{ JSON.stringify(d.before) ?? '未设置' }}</p>
           <p>线上 {{ JSON.stringify(d.live) ?? '未设置' }}</p>
           <p>草稿 {{ JSON.stringify(d.mine) ?? '未设置' }}</p>
-          <select v-if="d.conflict" :aria-label="d.field + ' 冲突处理'" v-model="choices[d.field]">
+          <AdminSelect v-if="d.conflict" :aria-label="d.field + ' 冲突处理'" v-model="choices[d.field]">
             <option disabled :value="undefined">选择保留版本</option>
             <option value="live">保留线上</option>
             <option value="mine">保留草稿</option>
-          </select>
+          </AdminSelect>
         </div>
         <div class="form-actions">
-          <button class="btn" @click="reset()">放弃旧草稿</button>
-          <button class="btn primary" :disabled="incomplete" @click="mergeChanges">合并并重新模拟</button>
+          <button class="btn" @click="mergeDialog?.close(() => reset())">放弃旧草稿</button>
+          <button class="btn primary" :disabled="incomplete" @click="mergeDialog?.close(mergeChanges)">
+            合并并重新模拟
+          </button>
         </div>
       </div>
     </Modal>
@@ -468,12 +487,12 @@ function showHistory(record: RecordItem) {
       <section class="card pad spread wrap">
         <label class="field">
           策略范围
-          <select v-model="scope" aria-label="策略范围">
+          <AdminSelect v-model="scope" aria-label="策略范围">
             <option value="">站点默认</option>
             <option v-for="a in site.actions" :value="a" :key="a">
               {{ a }} · {{ draft?.overrides?.[a] ? '独立' : '继承' }}
             </option>
-          </select>
+          </AdminSelect>
         </label>
         <p class="small">
           {{
@@ -492,10 +511,10 @@ function showHistory(record: RecordItem) {
         <div class="spread wrap">
           <h2>业务模板</h2>
           <div class="tools">
-            <select aria-label="业务模板" v-model="template">
+            <AdminSelect aria-label="业务模板" v-model="template">
               <option value="">选择模板</option>
               <option v-for="(name, key) in templateNames" :key="key" :value="key">{{ name }}</option>
-            </select>
+            </AdminSelect>
             <button class="btn" type="button" :disabled="!template" @click="applyTemplate">
               应用到当前动作
             </button>
@@ -515,8 +534,8 @@ function showHistory(record: RecordItem) {
           <div class="form-grid">
             <label v-if="group === groups[0]" class="field">
               计算算法
-              <select
-                :value="rules.algorithm || 'pbkdf2'"
+              <AdminSelect
+                :model-value="rules.algorithm || 'pbkdf2'"
                 :disabled="disabled"
                 aria-label="计算算法"
                 @change="
@@ -526,7 +545,7 @@ function showHistory(record: RecordItem) {
                 <option value="pbkdf2">PBKDF2 / SHA-256</option>
                 <option value="argon2id">Argon2id · WASM</option>
                 <option value="scrypt">Scrypt · WASM</option>
-              </select>
+              </AdminSelect>
               <small>
                 {{
                   rules.algorithm === 'argon2id'
@@ -539,15 +558,15 @@ function showHistory(record: RecordItem) {
             </label>
             <label class="field" v-if="group === groups[0]">
               算法版本
-              <select
+              <AdminSelect
                 aria-label="算法版本"
-                :value="rules.algorithmVersion || 1"
+                :model-value="rules.algorithmVersion || 1"
                 @change="rules.algorithmVersion = Number(($event.target as HTMLSelectElement).value)"
                 :disabled="disabled"
               >
                 <option value="1">v1 · 兼容档</option>
                 <option value="2">v2 · 单次计算量翻倍</option>
-              </select>
+              </AdminSelect>
               <small>v2 同时减少候选数量。算法对整个动作生效，建议先在测试站点评估。</small>
             </label>
             <FormField
@@ -725,6 +744,7 @@ function showHistory(record: RecordItem) {
       </div>
     </section>
     <Modal
+      ref="dialog"
       v-if="modal && modal !== 'simulate'"
       :title="
         modal === 'ban' ? '添加封禁' : modal === 'history' ? '策略版本 v' + detail?.version : '发布新策略'
@@ -736,11 +756,11 @@ function showHistory(record: RecordItem) {
         <template v-if="modal === 'ban'">
           <label class="field">
             类型
-            <select v-model="block.kind">
+            <AdminSelect v-model="block.kind">
               <option value="ip">来源 IP</option>
               <option value="session">匿名会话</option>
               <option value="subject">匿名业务对象</option>
-            </select>
+            </AdminSelect>
           </label>
           <FormField label="标识">
             <input
@@ -809,7 +829,7 @@ function showHistory(record: RecordItem) {
         </template>
         <div v-if="error" class="notice danger">{{ error }}</div>
         <div class="form-actions">
-          <button class="btn" type="button" :disabled="pending" @click="open('')">关闭</button>
+          <button class="btn" type="button" :disabled="pending" @click="dialog?.close()">关闭</button>
           <button
             v-if="canEdit && (modal !== 'history' || detail?.version !== site.version)"
             class="btn primary"

@@ -1,3 +1,5 @@
+@import './select.css';
+
 body:has(dialog[open], .console aside.open) {
   overflow: hidden;
 }
@@ -204,7 +206,6 @@ body:has(dialog[open], .console aside.open) {
   border-radius: 10px;
   box-shadow: var(--float);
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
-  animation: appear var(--fast) var(--ease-out);
 }
 .account-label {
   display: flex;
@@ -267,7 +268,57 @@ body:has(dialog[open], .console aside.open) {
   .account-menu [role='menuitem'] {
     min-height: 42px;
   }
+  select::picker(select) {
+    overscroll-behavior: contain;
+  }
+  select option {
+    min-height: 44px;
+    font-size: 15px;
+  }
 }
+
+:root {
+  --dropdown-in: dropdown-in var(--settle) var(--ease-out);
+  --dropdown-out: dropdown-out var(--fast) ease-in forwards;
+}
+.account-menu[data-state='open'],
+.dropdown-enter-active {
+  animation: var(--dropdown-in);
+}
+.account-menu[data-state='closed'],
+.dropdown-leave-active {
+  pointer-events: none;
+  animation: var(--dropdown-out);
+}
+@keyframes dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+}
+@keyframes dropdown-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  select::picker(select) {
+    transform-origin: top center;
+    /* Keep the picker in the top layer until its exit animation finishes. */
+    transition:
+      display var(--fast) allow-discrete,
+      overlay var(--fast) allow-discrete;
+  }
+  select:open::picker(select) {
+    animation: var(--dropdown-in);
+  }
+  select:not(:open)::picker(select) {
+    pointer-events: none;
+    animation: var(--dropdown-out);
+  }
+}
+
 .main {
   animation: rise var(--settle) var(--ease-out);
   width: 100%;
@@ -302,8 +353,8 @@ body:has(dialog[open], .console aside.open) {
   gap: 10px;
   flex-wrap: wrap;
 }
-.tools select,
-.page-head select {
+.tools :is(select, .select-trigger),
+.page-head :is(select, .select-trigger) {
   min-width: 124px;
   max-width: 230px;
   font-size: 13px;
@@ -579,10 +630,27 @@ dialog[open] {
     transform: translateY(10px) scale(0.98);
   }
 }
+dialog[open].closing {
+  animation: dialog-out var(--fast) ease-in forwards;
+}
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
 dialog::backdrop {
   background: rgb(2 6 23 / 50%);
   backdrop-filter: blur(2px);
   animation: appear var(--fast) ease-out;
+}
+dialog.closing::backdrop {
+  animation: backdrop-out var(--fast) ease-in forwards;
+}
+@keyframes backdrop-out {
+  to {
+    opacity: 0;
+  }
 }
 dialog > header {
   position: sticky;
@@ -875,8 +943,8 @@ dialog .form-actions > .btn:not(.primary, .destructive, .danger):hover:enabled {
   .tools {
     gap: 8px;
   }
-  .tools select,
-  .page-head select {
+  .tools :is(select, .select-trigger),
+  .page-head :is(select, .select-trigger) {
     min-width: 100px;
     max-width: 185px;
   }
