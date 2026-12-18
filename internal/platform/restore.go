@@ -162,7 +162,9 @@ func prepareCandidate(db *database, current string) error {
     SELECT site,operation,expires FROM live.spent_operations WHERE expires>unixepoch();
     INSERT OR IGNORE INTO main.spent_operations
     SELECT l.site,l.operation,l.created+2592000 FROM live.flows l
-    WHERE l.verified IS NOT NULL AND l.created+2592000>unixepoch()
+    WHERE l.created+2592000>unixepoch()
+     AND (l.verified IS NOT NULL OR EXISTS (
+       SELECT 1 FROM live.business_results b WHERE b.flow=l.id AND b.result='completed'))
      AND l.site IN (SELECT id FROM main.sites)
      AND NOT EXISTS (SELECT 1 FROM main.flows f WHERE f.site=l.site AND f.operation=l.operation);`)
 		return e

@@ -6,7 +6,9 @@ defineProps<{ disabled: boolean }>()
 const current = defineModel<Policy>({ required: true })
 import ConditionGroup from './ConditionGroup.vue'
 function add() {
-  const list = (current.value.rules ??= [])
+  current.value.rules ??= []
+  // Read back through Vue's proxy before pushing the first rule.
+  const list = current.value.rules
   let i = list.length + 1
   while (list.some((v) => v.name === '自定义规则 ' + i)) i++
   list.push({

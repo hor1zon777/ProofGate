@@ -116,8 +116,15 @@ function expire() {
   stop()
   show('expired')
 }
+function remainingMs({ parameters: p }: Challenge) {
+  // Older servers only supplied an absolute expiry. New challenges include
+  // the signed issue time. Count the entire request against that lifetime.
+  const expires = p.expiresAt * 1000
+  if (p.data.issuedAtMs === undefined) return expires - Date.now()
+  return expires - Number(p.data.issuedAtMs) - (performance.now() - requestedAt)
+}
 function expired(c: Challenge) {
-  if (c.parameters.expiresAt * 1000 > Date.now()) return false
+  if (remainingMs(c) > 0) return false
   expire()
   return true
 }
@@ -318,12 +325,9 @@ function run(c: Challenge) {
   clearTimeout(timer)
   if (!measuring) {
     timings.issueMs = Math.round(performance.now() - requestedAt)
-    expiry = window.setTimeout(
-      () => {
-        if (!document.hidden) expire()
-      },
-      p.expiresAt * 1000 - Date.now(),
-    )
+    expiry = window.setTimeout(() => {
+      if (!document.hidden) expire()
+    }, remainingMs(c))
   }
   measuring = c
   if (p.algorithm !== 'PBKDF2/SHA-256' && typeof WebAssembly === 'undefined') {

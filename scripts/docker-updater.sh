@@ -30,7 +30,13 @@ if [[ -s backups/docker-update/armed && -s $PROOFGATE_EVENTS/hold ]]; then
     fi
 fi
 while true; do
-    if [[ -e backups/docker-update/pending ]]; then poll='poll?pending'; fi
+    # The backup helper may still hold the volume after the worker exits.
+    # Retry only the pre-cutover restart while the app remains unreachable.
+    if [[ $poll == 'poll?resume' && -s backups/docker-update/stopping ]] &&
+        read -r job _ < backups/docker-update/stopping && [[ $job =~ ^[a-zA-Z0-9_-]{16}$ ]]; then
+        PROOFGATE_JOB="$job" bash scripts/docker-update.sh --resume || echo "恢复旧容器失败，请按 docs/RECOVERY.md 处理" >&2
+    fi
+    if [[ -e backups/docker-update/pending || -e backups/docker-update/stopping ]]; then poll='poll?pending'; fi
     if ! job=$(post "$poll"); then
         poll='poll?resume'
         sleep 15

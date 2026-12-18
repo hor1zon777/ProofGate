@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"database/sql"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -153,12 +154,34 @@ func TestMonitorAndAlertScope(t *testing.T) {
 		t.Fatal(body)
 	}
 }
+func recordIndependentOperation(t *testing.T, a *App, result string) issueBody {
+	t.Helper()
+	s, err := loadSite(a.db.read, demoID)
+	must(t, err)
+	input := demoInput()
+	_, err = a.issue(t.Context(), s, input)
+	must(t, err)
+	must(t, a.db.tx(t.Context(), func(tx *sql.Tx) error {
+		return a.independentResult(tx, feedbackBody{
+			Site: s.ID, Operation: input.Operation, Event: random(18), Kind: "business", Result: result,
+		})
+	}))
+	return input
+}
+
 func TestPostSnapshotOperationsStaySpentWithoutChangingReport(t *testing.T) {
 	a := testApp(t)
 	backup, e := a.createBackup("manual", "snapshot before transaction")
 	must(t, e)
 	s, ticket, _ := makeTicket(t, a)
 	_, e = a.verify(t.Context(), s, ticket, true)
+	must(t, e)
+	completed := recordIndependentOperation(t, a, "completed")
+	failed := recordIndependentOperation(t, a, "failed")
+	var expires int64
+	must(t, a.db.read.QueryRow("SELECT created+2592000 FROM flows WHERE operation=? AND verified IS NULL", completed.Operation).Scan(&expires))
+	// Simulate a completion recorded before the dual write was introduced.
+	_, e = a.db.write.Exec("DELETE FROM spent_operations WHERE operation=?", completed.Operation)
 	must(t, e)
 	for range 2 {
 		must(t, a.restore(backup.ID))
@@ -169,11 +192,20 @@ func TestPostSnapshotOperationsStaySpentWithoutChangingReport(t *testing.T) {
 		}
 		s, e = loadSite(a.db.read, demoID)
 		must(t, e)
-		request := demoInput()
-		request.Operation = ticket.Operation
-		if _, e = a.issue(t.Context(), s, request); e == nil || e.Error() != "duplicate_operation" {
-			t.Fatalf("post-backup operation was reusable: %v", e)
+		for _, op := range []string{ticket.Operation, completed.Operation} {
+			request := demoInput()
+			request.Operation = op
+			if _, e = a.issue(t.Context(), s, request); e == nil || e.Error() != "duplicate_operation" {
+				t.Fatalf("post-backup operation was reusable: %v", e)
+			}
 		}
+		var retainedUntil int64
+		must(t, a.db.read.QueryRow("SELECT expires FROM spent_operations WHERE operation=?", completed.Operation).Scan(&retainedUntil))
+		if retainedUntil != expires {
+			t.Fatal("restore changed the retention window")
+		}
+		_, e = a.issue(t.Context(), s, failed)
+		must(t, e)
 	}
 }
 func TestMonitoringAlongsideWorkers(t *testing.T) {

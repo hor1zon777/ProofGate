@@ -37,7 +37,7 @@ const labels: Record<string, string> = {
   activate: '新版检查通过，正在切换版本',
   complete: '升级完成，已开放服务',
   failed: '任务失败',
-  interrupted: '升级在切换期间中断，正在恢复',
+  interrupted: '更新任务中断，正在恢复原服务',
   check_error: '获取或核对正式版本失败',
   preflight_error: '容器、数据卷或服务状态检查未通过',
   build_error: '新版镜像构建失败，旧版继续运行',

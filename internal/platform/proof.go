@@ -47,7 +47,8 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 	if profile.name == "" {
 		return nil, busy
 	}
-	expiry := time.Now().Add(time.Duration(policy.TTL) * time.Second)
+	issuedAt := time.Now()
+	expiry := issuedAt.Add(time.Duration(policy.TTL) * time.Second)
 	var decision riskDecision
 	var signing int
 	err := a.db.tx(ctx, func(t *sql.Tx) error {
@@ -93,6 +94,7 @@ func (a *App) issue(ctx context.Context, s site, b issueBody) (any, error) {
 		return nil, err
 	}
 	data := a.challengeData(s, b.binding, id)
+	data["issuedAtMs"] = strconv.FormatInt(issuedAt.UnixMilli(), 10)
 	data["steps"] = strconv.Itoa(profile.steps(decision.Work))
 	data["signing"] = strconv.Itoa(signing)
 	policy.budgetData(data)

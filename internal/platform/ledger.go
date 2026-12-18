@@ -58,6 +58,16 @@ func (a *App) independentResult(t *sql.Tx, b feedbackBody) error {
 		}
 		return ledgerConflict
 	}
+	if b.Result == "completed" {
+		// Docker snapshot rollback runs the previous image, which may only
+		// recognize verified flows and the existing spent_operations table.
+		_, e = t.Exec(`INSERT INTO spent_operations(site,operation,expires)
+ SELECT site,operation,created+2592000 FROM flows WHERE id=?
+ ON CONFLICT(site,operation) DO UPDATE SET expires=max(expires,excluded.expires)`, id)
+		if e != nil {
+			return e
+		}
+	}
 	return event(t, s, action, id, "business_"+b.Result, "alternative", risk, 0, "")
 }
 

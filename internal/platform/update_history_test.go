@@ -30,6 +30,7 @@ func TestVersionHistoryAndManualRollback(t *testing.T) {
 	set("previous", source+"\n")
 	p.Result = "updated"
 	must(t, a.saveUpdate(t.Context(), p, "system", "update.result"))
+	completed := recordIndependentOperation(t, a, "completed")
 	if _, err := a.updateHistory(nil, nil, principal{Role: "reader"}); err != denied {
 		t.Fatal("history permission")
 	}
@@ -102,6 +103,11 @@ func TestVersionHistoryAndManualRollback(t *testing.T) {
 	}
 	if _, e = back.db.meta("after-upgrade"); e == nil {
 		t.Fatal("snapshot not restored")
+	}
+	s, e := loadSite(back.db.read, demoID)
+	must(t, e)
+	if _, e = back.issue(t.Context(), s, completed); e == nil || e.Error() != "duplicate_operation" {
+		t.Fatalf("snapshot rollback lost independent completion: %v", e)
 	}
 	if request(back, "GET", "/api/updates", nil, "", c).Code == 200 {
 		t.Fatal("old session survived")

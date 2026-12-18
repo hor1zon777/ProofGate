@@ -2,6 +2,7 @@ export type Challenge = {
   parameters: {
     data: {
       measurement?: string
+      issuedAtMs?: string
       site: string
       origin: string
       action: string

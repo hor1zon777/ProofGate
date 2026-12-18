@@ -35,6 +35,10 @@ go test -race -count=1 ./...
 
 浏览器测试使用临时本机目录和全新数据，结束后清除该目录。演示截图保存在 `artifacts/browser/`，不截图管理员绑定密钥或站点私钥。
 
+浏览器测试还覆盖首次添加规则和嵌套条件组后离开页面、恢复草稿，以及客户端时钟快慢各 10 分钟时的验证和暂停过期。用 `go test -count=1 -run 'TestPostSnapshotOperations|TestLedgerAndMatureWindow' ./internal/platform` 检查独立业务完成后的去重期限、重复恢复和失败操作。
+
+在 Bash 下执行 `bash tests/docker-update.sh`。测试用临时 Git 仓库和模拟 Docker 命令，在升级和程序回滚的备份阶段中断更新进程，检查重启后能否恢复原容器，以及任务编号不符或卷被占用时是否拒绝恢复。
+
 ## 跨版本与容量演练
 
 执行 `node tests/upgrade.mjs <旧程序路径> <新程序路径>`，使用两个实际程序和隔离的临时目录。测试创建管理员、站点和一份历史备份，更换二进制后验证原统计、签发增量、历史包试恢复、正式恢复及重新登录。不会打开用户数据目录。

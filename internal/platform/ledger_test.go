@@ -68,6 +68,11 @@ func TestLedgerAndMatureWindow(t *testing.T) {
 	if n != 1 {
 		t.Fatal("business result changed original PoW")
 	}
+	must(t, a.db.read.QueryRow(`SELECT count(*) FROM spent_operations s JOIN flows f
+ ON s.site=f.site AND s.operation=f.operation WHERE f.id=? AND s.expires=f.created+2592000`, flow).Scan(&n))
+	if n != 1 {
+		t.Fatal("old rollback images cannot recover the independent completion")
+	}
 	refresh()
 	review := func(label, previous string) {
 		parse[object](t, request(a, "POST", "/api/sites/"+id+"/decisions/"+flow+"/review", object{"label": label, "previous": previous}, "", cookie))

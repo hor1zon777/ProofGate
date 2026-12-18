@@ -19,8 +19,12 @@ function size() {
   return (props.group.conditions?.length || 0) + (props.group.groups?.length || 0)
 }
 function addGroup() {
-  const groups = (props.group.groups ??= [])
-  groups.push({ match: 'any', conditions: [{ signal: 'score', op: 'gte', value: 50 }] })
+  props.group.groups ??= []
+  props.group.groups.push({ match: 'any', conditions: [{ signal: 'score', op: 'gte', value: 50 }] })
+}
+function addCondition() {
+  props.group.conditions ??= []
+  props.group.conditions.push({ signal: 'session', op: 'gte', value: 40 })
 }
 </script>
 <template>
@@ -53,12 +57,7 @@ function addGroup() {
       <Trash2 />
     </button>
   </div>
-  <button
-    type="button"
-    class="link"
-    :disabled="size() >= 6"
-    @click="(group.conditions ??= []).push({ signal: 'session', op: 'gte', value: 40 })"
-  >
+  <button type="button" class="link" :disabled="size() >= 6" @click="addCondition">
     <Plus />
     增加条件
   </button>

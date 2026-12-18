@@ -47,6 +47,8 @@ docker() {
         'run --rm --network none --read-only --tmpfs '*' -check-rollback-data='*)
             [[ $* != *proofgate-state* && $fail != compat ]] ;;
         'compose -f compose.yaml ps --status running -q proofgate') cat "$testdir/container" ;;
+        'compose -f compose.yaml ps --all -q proofgate') echo "${original_container:-old}" ;;
+        'ps --no-trunc -q --filter volume=proofgate-state') if [[ -e $testdir/occupied ]]; then echo other; fi ;;
         'inspect -f {{.Image}} old') echo sha256:old ;;
         'image inspect -f {{.Id}} proofgate:previous'|'image inspect -f {{.Id}} proofgate:recovery') echo sha256:old ;;
         'image inspect -f {{.Id}} proofgate:candidate'|'inspect -f {{.Image}} new') echo sha256:new ;;
@@ -59,6 +61,12 @@ docker() {
         'compose -f compose.yaml stop proofgate') echo stopped > "$testdir/container" ;;
         'run '*' --volumes-from old:ro '*|'run '*' --volumes-from new:ro '*)
             [[ $(cat "$testdir/container") == stopped && $fail != backup ]] || return 1
+            if [[ $fail == interrupted ]]; then
+                # Simulate loss of the updater process, without running its EXIT trap.
+                printf 'partial backup'
+                trap - EXIT
+                exit 77
+            fi
             tar -C "$testdir" -cf - data ;;
         'ps -q --filter volume=proofgate-state') [[ $(cat "$testdir/container") == stopped ]] ;;
         'run --rm -i '*' prepare '*)
@@ -88,7 +96,9 @@ docker() {
 }
 curl() {
     case "${!#}" in
-        http://localhost/poll*) echo "${jobid:-Abc-1234_5678901}${action:-}"; return ;;
+        http://localhost/poll*)
+            if [[ $fail == resume ]]; then [[ ${!#} == *'poll?resume' ]]; return; fi
+            echo "${jobid:-Abc-1234_5678901}${action:-}"; return ;;
         http://localhost/release/*)
             echo "${!#}" >> "$testdir/releases"
             cat > "$testdir/notes"
@@ -110,7 +120,14 @@ curl() {
     fi
     echo '{"ok":true}'
 }
-sleep() { if [[ $1 == 3 || $1 == 15 ]]; then exit 0; fi; }
+sleep() {
+    if [[ $1 == 15 && -e $testdir/occupied ]]; then
+        [[ $(cat "$testdir/container") == stopped && -s backups/docker-update/stopping ]]
+        rm "$testdir/occupied"
+        return
+    fi
+    if [[ $1 == 3 || $1 == 15 ]]; then exit 0; fi
+}
 flock() { [[ $fail != lock ]]; }
 export -f docker curl sleep flock
 export fail='' expected=stable
@@ -149,6 +166,30 @@ reject
 [[ $(cat version) == base && $(cat "$testdir/container") == old ]]
 touch "$testdir/data/master.key"
 
+# Restarting the worker mid-backup must resume the original container without
+# trusting the partial archive, switching images or replaying the upgrade.
+interrupt_backup() {
+    local status=0
+    TMPDIR="$testdir" PROOFGATE_JOB=backupinterrup01 fail=interrupted update "$@" || status=$?
+    [[ $status == 77 && $(cat "$testdir/container") == stopped ]]
+    [[ -s backups/docker-update/stopping && -s backups/docker-update/state.tar.part ]]
+    [[ ! -e backups/docker-update/armed && ! -e "$PROOFGATE_EVENTS/hold" ]]
+    : > "$testdir/log"
+    PROOFGATE_JOB=backupinterrup02 reject --resume
+    original_container=replaced PROOFGATE_JOB=backupinterrup01 reject --resume
+    [[ $(cat "$testdir/container") == stopped && -s backups/docker-update/stopping ]]
+    touch "$testdir/occupied"
+    fail=resume bash scripts/docker-updater.sh worker
+    [[ ! -e $testdir/occupied && $(cat "$testdir/container") == "$original_container" ]]
+    [[ ! -e backups/docker-update/stopping && ! -e backups/docker-update/pending && ! -e backups/docker-update/state.tar.part ]]
+    grep -qx "start $original_container" "$testdir/log"
+    grep -q ' resumed$' "$PROOFGATE_EVENTS/events"
+    if grep -q 'image tag\|--entrypoint sh\|stop proofgate' "$testdir/log"; then exit 1; fi
+    : > "$testdir/checks"
+}
+original_container=old interrupt_backup
+[[ $(cat version) == base && $(cat "$testdir/data/db/gen/platform.sqlite") == original ]]
+
 action=' upgrade' bash scripts/docker-updater.sh worker
 grep -Fxq 'http://localhost/result/Abc-1234_5678901/updated' "$testdir/result"
 [[ $(cat "$testdir/checks") == $'ready\nready\nprobe\nprobe\nprobe' ]]
@@ -162,6 +203,8 @@ tar -tf backups/docker-update/state.tar | grep -Fx data/master.key
 [[ $(cat "$PROOFGATE_EVENTS/previous") == Abc-1234_5678901 ]]
 export action=' program Abc-1234_5678901'
 echo postupgrade > "$testdir/data/db/gen/platform.sqlite"
+original_container=new interrupt_backup --program Abc-1234_5678901
+[[ $(cat version) == stable && $(cat "$testdir/data/db/gen/platform.sqlite") == postupgrade ]]
 : > "$testdir/log"
 jobid=programcheck0001 fail=schema bash scripts/docker-updater.sh worker
 grep -Fxq 'http://localhost/result/programcheck0001/failed' "$testdir/result"

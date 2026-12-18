@@ -125,6 +125,35 @@ rollback() {
     if [[ -n ${rollback_id:-} ]]; then event rollback_aborted; else event rolledback; fi
 }
 
+# Until stopping is renamed to armed, no migration or data replacement can
+# have started. Restart precisely the original container, never unpack a tar.
+restart_original() {
+    if [[ -n ${PROOFGATE_JOB:-} ]]; then
+        [[ ! -e $PROOFGATE_EVENTS/hold || $(cat "$PROOFGATE_EVENTS/hold") == "$PROOFGATE_JOB" ]] || return 1
+        rm -f -- "$PROOFGATE_EVENTS/hold" || return 1
+    fi
+    docker start "$restart" && wait_for_service "$image" restored || return 1
+    if [[ -n ${PROOFGATE_JOB:-} ]]; then
+        rm -f -- "$state/state.tar.part" "$state/pending" "$state/stopping" || return 1
+    fi
+    event resumed
+}
+
+resume_stopping() {
+    local saved_job image current restart users
+    [[ ! -e $state/armed && ! -e $state/recovering ]] || return 1
+    read -r saved_job image current _ restart < "$state/stopping" || return 1
+    [[ $saved_job == "$PROOFGATE_JOB" && $saved_job =~ ^[a-zA-Z0-9_-]{16}$ &&
+       $(git rev-parse HEAD) == "$current" && -n $restart &&
+       $(compose ps --all -q proofgate) == "$restart" &&
+       $(docker inspect -f '{{.Image}}' "$restart") == "$image" &&
+       $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/proofgate"}}{{.Name}}{{end}}{{end}}' "$restart") == proofgate-state ]] || return 1
+    users=$(docker ps --no-trunc -q --filter volume=proofgate-state) || return 1
+    [[ -z $users || $users == "$restart" ]] || return 1
+    event interrupted
+    restart_original
+}
+
 cleanup() {
     local status=$?
     trap - EXIT
@@ -136,10 +165,7 @@ cleanup() {
         if [[ $cutover == yes && -n ${PROOFGATE_JOB:-} ]]; then
             rollback || echo "自动回滚失败，请按 docs/RECOVERY.md 处理。" >&2
         elif [[ -n $restart ]]; then
-            if [[ -n ${PROOFGATE_JOB:-} ]]; then rm -f -- "$PROOFGATE_EVENTS/hold"; fi
-            if docker start "$restart" && wait_for_service "$image" restored; then
-                event resumed
-            else
+            if ! restart_original; then
                 echo "旧容器启动失败 $restart" > "$state/pending"
             fi
         fi
@@ -157,7 +183,9 @@ cleanup() {
 resume_cutover() {
     local saved_job
     [[ -s $state/pending && -s $state/armed && ! -e $state/recovering ]] || return 1
-    read -r saved_job image current rollback_id < "$state/armed" || return 1
+    # Older armed records have no container ID and an empty source on upgrades.
+    read -r saved_job image current rollback_id _ < "$state/armed" || return 1
+    if [[ $rollback_id == - ]]; then rollback_id=''; fi
     [[ $saved_job == "$PROOFGATE_JOB" && $saved_job =~ ^[a-zA-Z0-9_-]{16}$ &&
        $(cat "$PROOFGATE_EVENTS/hold") == "$saved_job" &&
        $(docker image inspect -f '{{.Id}}' proofgate:recovery) == "$image" &&
@@ -169,6 +197,10 @@ resume_cutover() {
 snapshot() {
     event stopping
     failure=backup_error
+    if [[ -n ${PROOFGATE_JOB:-} ]]; then
+        printf '%s %s %s %s %s\n' "$PROOFGATE_JOB" "$image" "$current" "${rollback_id:--}" "$old" > "$state/stopping.part"
+        mv "$state/stopping.part" "$state/stopping"
+    fi
     restart=$old
     compose stop proofgate
     event backup
@@ -189,8 +221,9 @@ arm_cutover() {
     docker image tag "$image" proofgate:recovery
     printf '%s -> %s (%s)\nprevious image: %s\njob: %s\n' "$current" "$target" "$tag" "$image" "${PROOFGATE_JOB:-cli}" > "$state/pending"
     if [[ -n ${PROOFGATE_JOB:-} ]]; then
-        printf '%s\n' "$PROOFGATE_JOB" > "$PROOFGATE_EVENTS/hold"
-        printf '%s %s %s %s\n' "$PROOFGATE_JOB" "$image" "$current" "${rollback_id:-}" > "$state/armed"
+        printf '%s\n' "$PROOFGATE_JOB" > "$PROOFGATE_EVENTS/hold.part"
+        mv "$PROOFGATE_EVENTS/hold.part" "$PROOFGATE_EVENTS/hold"
+        mv "$state/stopping" "$state/armed"
     fi
     restart=
     cutover=yes
@@ -284,11 +317,15 @@ main() {
     exec 9>"$state/lock"
     flock -n 9 || die "无法获取更新锁，请检查 flock 或运行中的任务"
     if [[ ${1:-} == --resume && -n ${PROOFGATE_JOB:-} ]]; then
-        resume_cutover || die "无法自动恢复中断的升级，请检查 pending"
+        if [[ -e $state/stopping ]]; then
+            resume_stopping || die "无法确认停服前的容器，请检查 stopping 和部署状态"
+        else
+            resume_cutover || die "无法自动恢复中断的升级，请检查 pending"
+        fi
         return
     fi
     [[ $# == 0 || ( $# == 1 && $1 == --check ) || ( $# == 2 && ( $1 == --rollback || $1 == --program ) ) ]] || die "用法: bash scripts/docker-update.sh [--check]"
-    [[ ! -e $state/pending ]] || die "上次升级未完成，请检查 $state/pending"
+    [[ ! -e $state/pending && ! -e $state/stopping ]] || die "上次升级未完成，请检查 $state/pending 和 $state/stopping"
     tmp='' restart='' cutover=no trial_volume='' mode=''
     if [[ -n ${PROOFGATE_JOB:-} ]]; then
         [[ $PROOFGATE_JOB =~ ^[a-zA-Z0-9_-]{16}$ && -d ${PROOFGATE_EVENTS:-} ]] || die "更新任务无效"

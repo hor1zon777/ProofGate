@@ -1024,7 +1024,27 @@ try {
   assert.ok(await button('撤销修改').isEnabled())
   await lowPower.uncheck()
   await click('添加规则')
+  assert.ok(await button('发布策略').isEnabled())
+  const firstRule = page.getByLabel('规则名称')
+  await firstRule.fill('首次添加')
+  await click('增加条件组')
+  await page.getByLabel('条件阈值').last().fill('37')
+  const savedRule = await page.evaluate((site) => {
+    const key = Object.keys(sessionStorage).find(
+      (k) => k.startsWith('proofgate.draft.') && k.includes('.' + site + '.'),
+    )
+    return key && JSON.parse(sessionStorage.getItem(key)).mine.rules[0]
+  }, id)
+  assert.equal(savedRule.name, '首次添加')
+  assert.equal(savedRule.groups[0].conditions[0].value, 37)
+  await nav('数据总览')
+  await click('保留草稿并继续')
+  await page.locator('.trend canvas').waitFor()
+  await nav('风控策略')
+  assert.equal(await firstRule.inputValue(), '首次添加')
+  assert.equal(await page.getByLabel('条件阈值').last().inputValue(), '37')
   await click('删除规则')
+  assert.ok(await button('发布策略').isDisabled())
   const desktopLimit = page.getByLabel('桌面时限（毫秒）')
   await desktopLimit.fill('3500')
   assert.ok(await button('撤销修改').isEnabled())
@@ -1170,6 +1190,13 @@ try {
     const guest = await context.newPage()
     guest.setDefaultTimeout(8000)
     guest.on('pageerror', (e) => errors.push(e.message))
+    await guest.addInitScript(
+      (offset) => {
+        const now = Date.now
+        Date.now = () => now() + offset
+      },
+      method === 'argon2id' ? 600000 : -600000,
+    )
     await guest.goto(host)
     const frame = guest.frameLocator('iframe')
     const fbutton = frame.getByRole('button')
@@ -1183,11 +1210,11 @@ try {
       await fbutton.evaluate((el) => {
         const doc = el.ownerDocument,
           win = doc.defaultView
-        const real = win.Date.now
-        win.Date.now = () => real() + 400000
+        const real = win.performance.now.bind(win.performance)
+        win.performance.now = () => real() + 400000
         delete doc.hidden
         doc.dispatchEvent(new Event('visibilitychange'))
-        win.Date.now = real
+        delete win.performance.now
       })
       await frame.getByText('验证已过期').waitFor()
     }
@@ -1202,6 +1229,8 @@ try {
     await fbutton.click()
     const params = (await (await started).json()).parameters
     assert.equal(params.algorithm, method.toUpperCase())
+    const lifetime = params.expiresAt * 1000 - Number(params.data.issuedAtMs)
+    assert.ok(lifetime > 29000 && lifetime <= 300000)
     assert.equal(params.data.profile, '2')
     assert.equal(params.data.duty, '40')
     assert.equal(params.data.memoryKiB, '2048')
@@ -1216,7 +1245,7 @@ try {
     assert.ok(phases.pausedMs >= 0 && phases.wasmMs >= 0 && phases.verifyMs >= 0 && phases.issueMs >= 0)
     await guest.close()
   }
-  console.log('PASS Argon2id and Scrypt browser WASM, pause/resume and Go verification')
+  console.log('PASS Argon2id and Scrypt browser WASM, clock skew, pause/resume and Go verification')
   const wasmAsset = await context.request.get(origin + '/pow-kdf.wasm')
   assert.equal(wasmAsset.headers()['cache-control'], 'no-store')
   const digest = createHash('sha256')
